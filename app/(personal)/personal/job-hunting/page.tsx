@@ -5,6 +5,7 @@ import {
   type Connection,
   type Todo,
 } from "@/lib/personal/db";
+import { isAuthed } from "@/lib/personal/auth";
 import { TodoSection, AppRow, LeadRow } from "./ui";
 
 export const dynamic = "force-dynamic";
@@ -12,6 +13,9 @@ export const dynamic = "force-dynamic";
 const ACTIVE_ORDER = ["offer", "interview", "screening", "applied", "outreach"];
 
 export default async function JobHunting() {
+  // The layout shows the sign-in card, but a layout alone does not protect page data.
+  if (!(await isAuthed())) return null;
+
   const [apps, leads, connections, todos] = await Promise.all([
     rest<Application[]>(
       "personal_applications?select=*&order=last_activity.desc.nullslast,date_applied.desc.nullslast"
