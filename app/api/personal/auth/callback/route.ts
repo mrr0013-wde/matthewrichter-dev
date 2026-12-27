@@ -59,10 +59,11 @@ export async function GET(req: NextRequest) {
   }
 
   const url = req.nextUrl.clone();
-  url.pathname = "/personal";
+  url.pathname = req.cookies.get("personal_oauth_next")?.value === "/investing" ? "/investing" : "/personal";
   url.search = "";
   const res = NextResponse.redirect(url);
   res.cookies.delete("personal_oauth_state");
+  res.cookies.delete("personal_oauth_next");
   res.cookies.set(AUTH_COOKIE, sessionToken(), {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",

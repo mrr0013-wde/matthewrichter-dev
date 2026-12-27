@@ -27,5 +27,17 @@ export async function GET(req: NextRequest) {
     path: "/",
     maxAge: 600,
   });
+  // Only this one page can ask to be returned to; anything else goes to /personal.
+  if (req.nextUrl.searchParams.get("next") === "/investing") {
+    res.cookies.set("personal_oauth_next", "/investing", {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+      maxAge: 600,
+    });
+  } else {
+    res.cookies.delete("personal_oauth_next");
+  }
   return res;
 }
