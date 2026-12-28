@@ -1,7 +1,7 @@
 import { rest } from "@/lib/personal/db";
 import { isAuthed } from "@/lib/personal/auth";
 import { EXPERIMENTS as EXPERIMENT_RULES, summarize } from "@/lib/investing/rules";
-import { explainEntry, explainExit, type Facts, type SavedTrade } from "@/lib/investing/explain";
+import { explainEntry, explainExit, strategyRules, type Facts, type SavedTrade } from "@/lib/investing/explain";
 import { setPaused } from "./actions";
 
 const PLANS = [
@@ -34,6 +34,34 @@ const EXPERIMENTS = [
     past: "About break-even: +0.3% per trade (±0.8). One loss wipes out about 15 wins.",
   },
 ] as const;
+
+// Ideas the bot does not trade. Scores are from six weeks of past prices, run Dec 27, 2026.
+const SUGGESTED = [
+  {
+    name: "Evenings only",
+    about: "The main bot's entry, but only in markets that open between 6 PM and midnight ET.",
+    why: "It's the only time of day that came close to break-even with the main bot's rules.",
+    past: "+0.3% per trade (±4.5) on 1,754 trades. It lost 2.4% on the older four weeks and made 5.8% on the newer two, so it could easily be luck.",
+    entry: ["Everything the main bot requires.", "The market opened between 6 PM and midnight ET."],
+    exit: ["Always hold to the end."],
+  },
+  {
+    name: "Early commodity favorites",
+    about: "Buy a strong favorite in metals, oil or gas at minute 3 and hold to the end.",
+    why: "Commodity favorites looked slightly cheap early on, before the price caught up.",
+    past: "+0.2% per trade (±2.1) on 1,441 trades: +1.0% on the older four weeks, −1.5% on the newer two. About break-even.",
+    entry: ["Metals, oil or gas only.", "3 minutes in.", "Up or down costs 85¢ up to 95¢.", "The gap between the buy and sell price is 2¢ or less."],
+    exit: ["Always hold to the end."],
+  },
+  {
+    name: "Patient orders",
+    about: "Same picks as the main bot, but offer a lower price and wait for someone to take it.",
+    why: "Every trade now pays Kalshi's fee and the gap between the buy and sell price. Waiting could avoid both.",
+    past: "Not tested. Past prices don't show whether an offer would have been taken, and the ones that get taken are often the bad ones.",
+    entry: ["Everything the main bot requires.", "Offer what other buyers are bidding, not the asking price.", "Cancel if nobody takes it within 2 minutes."],
+    exit: ["Always hold to the end."],
+  },
+];
 
 const EXIT_LABELS: Record<string, string> = {
   settled: "held to the end",
@@ -126,6 +154,24 @@ function Score({ rows, goal }: { rows: ByWindow["windows"]; goal?: number }) {
   );
 }
 
+function Rules({ entry, exit }: { entry: string[]; exit: string[] }) {
+  return (
+    <details className="group mt-4 pt-3 border-t border-[#33373d] text-xs">
+      <summary className="cursor-pointer list-none text-[#a3a3a3] hover:text-white [&::-webkit-details-marker]:hidden">
+        <span className="inline-block group-open:rotate-90 transition-transform">›</span> Entry and exit rules
+      </summary>
+      {[["To buy, all of these", entry] as const, ["To sell", exit] as const].map(([title, rules]) => (
+        <div key={title} className="mt-3">
+          <h4 className="font-bold mb-1">{title}</h4>
+          <ul className="list-disc pl-4 space-y-1 text-[#a3a3a3] leading-relaxed">
+            {rules.map((r) => <li key={r}>{r}</li>)}
+          </ul>
+        </div>
+      ))}
+    </details>
+  );
+}
+
 export default async function Investing({
   searchParams,
 }: {
@@ -196,12 +242,13 @@ export default async function Investing({
         </form>
       </div>
 
-      <section className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-10">
+      <section className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-10 items-start">
         {PLANS.map((p) => (
           <div key={p.id} className={card}>
             <h2 className="font-black">{p.name}</h2>
             <p className="text-xs text-[#737373] mb-3 sm:min-h-8">{p.about}</p>
             <Score rows={windows.get(p.id) ?? []} goal={GOAL_TRADES} />
+            <Rules {...strategyRules(p.id)} />
           </div>
         ))}
       </section>
@@ -211,7 +258,7 @@ export default async function Investing({
         <p className="text-xs text-[#737373] mb-3">
           Side bets next to the main bot, also $1 of fake money each. &quot;Past prices&quot; is six weeks of finished markets.
         </p>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-start">
           {EXPERIMENTS.map((e, i) => (
             <div key={e.id} className={card}>
               <h3 className="font-black">{e.name}</h3>
@@ -221,6 +268,7 @@ export default async function Investing({
                 <p><span className="text-[#ededed]">Why:</span> {e.why}</p>
                 <p><span className="text-[#ededed]">Past prices:</span> {e.past}</p>
               </div>
+              <Rules {...strategyRules(e.id)} />
               {latest[i].length > 0 && (
                 <ul className="mt-4 pt-3 border-t border-[#33373d] space-y-1 text-xs text-[#a3a3a3]">
                   {latest[i].map((t) => (
@@ -238,6 +286,24 @@ export default async function Investing({
                   ))}
                 </ul>
               )}
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="mb-10">
+        <h2 className="text-lg font-black mb-1">Suggested</h2>
+        <p className="text-xs text-[#737373] mb-3">Ideas the bot is not trading. None has shown a real edge yet.</p>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-start">
+          {SUGGESTED.map((s) => (
+            <div key={s.name} className={`${card} border-dashed`}>
+              <h3 className="font-black">{s.name}</h3>
+              <p className="text-xs text-[#737373] mb-3 sm:min-h-12">{s.about}</p>
+              <div className="space-y-2 text-xs text-[#a3a3a3] leading-relaxed">
+                <p><span className="text-[#ededed]">Why:</span> {s.why}</p>
+                <p><span className="text-[#ededed]">Past prices:</span> {s.past}</p>
+              </div>
+              <Rules entry={s.entry} exit={s.exit} />
             </div>
           ))}
         </div>

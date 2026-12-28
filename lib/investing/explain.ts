@@ -1,8 +1,10 @@
 import {
   CALM_HIGH,
   CALM_LOW,
+  ENTRY_MINUTE,
   ENTRY_HIGH,
   ENTRY_LOW,
+  EXPERIMENTS,
   MAX_SPREAD,
   MOMENTUM_MINUTES,
   SKIP,
@@ -20,6 +22,38 @@ import {
 // Decisions before Dec 28, 2026 don't have the sizes, prices and swing.
 export type Facts = Quote & { before: Quote | null } & Pick<Backdrop, "day" | "today" | "calm"> &
   Partial<Pick<Book, "bidSize" | "askSize"> & Pick<Backdrop, "price" | "dayAgo" | "midnight" | "swing">>;
+
+// Every rule for one strategy, built from the numbers the bot trades with.
+export function strategyRules(id: PlanId): { entry: string[]; exit: string[] } {
+  const e = id in EXPERIMENTS ? EXPERIMENTS[id as keyof typeof EXPERIMENTS] : null;
+  const last = e?.lastMinute ?? ENTRY_MINUTE;
+  const main = e === null;
+  const entry = [
+    "Any 15-minute up/down market open on Kalshi. $1 per trade, fee included, once per market.",
+    last > ENTRY_MINUTE ? `Between minutes ${ENTRY_MINUTE} and ${last}, at the first minute everything below is true.` : `${ENTRY_MINUTE} minutes in. One look, no second try.`,
+    `Up or down costs ${cents(e?.low ?? ENTRY_LOW)} up to ${cents(e?.high ?? ENTRY_HIGH)}. That's the side it buys.`,
+    `The gap between the buy and sell price is ${cents(MAX_SPREAD)} or less.`,
+    "Enough is on offer to fill the whole $1.",
+  ];
+  if (main || e.momentum) entry.push(`Momentum: that side's price rose over the last ${MOMENTUM_MINUTES} minutes.`);
+  if (main) {
+    entry.push(
+      "Day trend: the asset has moved the same way since a day earlier and since midnight ET.",
+      `Normal movement: the last 4 hours moved ${CALM_LOW}× to ${CALM_HIGH}× as much as usual for the past 2 days.`
+    );
+  } else entry.push(`Skips the main bot's ${e.momentum ? "" : "momentum, "}day trend and normal movement checks.`);
+
+  const x = exitPlan(id);
+  const whole = (n: number) => `${Math.round(n * 100)}%`;
+  const exit = [];
+  if (x.stop) exit.push(`Stop: sell if the price falls ${whole(x.stop)} below what it paid.`);
+  if (x.trail) exit.push(`Protect gains: once up ${whole(x.trail.from)}, sell if it slides back to up ${whole(x.trail.to)}.`);
+  if (x.takeProfit) exit.push(`Cash out: sell at ${cents(x.takeProfit)} or better.`);
+  if (x.sellGreenLastMinute) exit.push("Last minute: sell if it's up at all with a minute left.");
+  exit.push(exit.length ? "Otherwise, hold to the end." : "Always hold to the end.", "At the end, each contract pays $1 if it won and $0 if it lost.");
+  if (x.stop || x.takeProfit) exit.push("Prices are checked once a minute, so a sale can land past its limit.");
+  return { entry, exit };
+}
 
 export type Gate = { name: string; status: "pass" | "fail" | "not checked"; math: string };
 
