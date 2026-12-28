@@ -95,6 +95,7 @@ const EXIT_LABELS: Record<string, string> = {
 
 const GOAL_TRADES = 2000; // before going live, see PRD-investing.md section 9
 const MIN_TRADES = 300; // before a verdict means anything
+const MIN_FOR_MARGIN = 30; // with fewer, the margin can look far too sure of itself
 const PAGE_SIZE = 25;
 
 // Log filters. A market missing here shows up under "Other".
@@ -177,13 +178,32 @@ function PerTrade({ s }: { s: Scored }) {
   return (
     <span className="whitespace-nowrap tabular-nums">
       {percent(s.avg)}{" "}
-      <span className="text-xs text-[#737373]">±{Number.isFinite(s.margin) ? (s.margin * 100).toFixed(1) : "?"}</span>
+      <span className="text-xs text-[#737373]">±{s.n >= MIN_FOR_MARGIN && Number.isFinite(s.margin) ? (s.margin * 100).toFixed(1) : "?"}</span>
     </span>
   );
 }
 
 const getWindows = async () =>
   new Map((await rest<ByWindow[]>("investing_by_window?select=plan,windows")).map((p) => [p.plan, p.windows]));
+
+// The same, but only for the markets in a log filter. The database returns at most
+// 1,000 rows at a time.
+async function getFilteredWindows(filter: string) {
+  const plans = new Map<string, Map<string, ByWindow["windows"][number]>>();
+  for (let offset = 0; ; offset += 1000) {
+    const trades = await rest<{ plan: string; open_at: string; profit: number }[]>(
+      `investing_trades?select=plan,open_at,profit,investing_decisions!inner()&profit=not.is.null` +
+        `${filter.replace("&series=", "&investing_decisions.series=")}&order=id&limit=1000&offset=${offset}`
+    );
+    for (const t of trades) {
+      const windows = plans.get(t.plan) ?? new Map();
+      const w = windows.get(t.open_at) ?? [Date.parse(t.open_at) / 1000, 0, 0, 0];
+      windows.set(t.open_at, [w[0], w[1] + 1, w[2] + (t.profit > 0 ? 1 : 0), w[3] + t.profit]);
+      plans.set(t.plan, windows);
+    }
+    if (trades.length < 1000) return new Map([...plans].map(([plan, windows]) => [plan, [...windows.values()]]));
+  }
+}
 
 async function Overview({ allDays }: { allDays: boolean }) {
   const [windows, [note]] = await Promise.all([
@@ -475,12 +495,15 @@ async function Log({ params }: { params: Params }) {
         : "";
   // "Trades" is any market at least one strategy bought. "Skipped" is the rest.
   const bought = show === "trades";
-  const rows = await rest<Decision[]>(
-    `investing_decisions?select=ticker,series,open_at,taken,side,price,reasons,facts,` +
-      `investing_trades${bought ? "!inner" : ""}(plan,side,entry,peak,exit_price,exit_reason,profit)` +
-      (bought ? (plan ? `&investing_trades.plan=eq.${plan}` : "") : "&investing_trades=is.null") +
-      `${filter}&order=open_at.desc,ticker&limit=${PAGE_SIZE + 1}&offset=${(page - 1) * PAGE_SIZE}`
-  );
+  const [rows, windows] = await Promise.all([
+    rest<Decision[]>(
+      `investing_decisions?select=ticker,series,open_at,taken,side,price,reasons,facts,` +
+        `investing_trades${bought ? "!inner" : ""}(plan,side,entry,peak,exit_price,exit_reason,profit)` +
+        (bought ? (plan ? `&investing_trades.plan=eq.${plan}` : "") : "&investing_trades=is.null") +
+        `${filter}&order=open_at.desc,ticker&limit=${PAGE_SIZE + 1}&offset=${(page - 1) * PAGE_SIZE}`
+    ),
+    bought ? (filter ? getFilteredWindows(filter) : getWindows()) : null,
+  ]);
   const log = rows.slice(0, PAGE_SIZE);
   const pills = "flex gap-2 mb-2 overflow-x-auto pb-1";
 
@@ -512,7 +535,34 @@ async function Log({ params }: { params: Params }) {
           ))}
         </div>
       )}
-      <p className="text-xs text-[#737373] mt-2 mb-3">
+      {windows && (
+        <div className={`${card} mt-2 overflow-x-auto`}>
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left text-xs text-[#737373]">
+                <th className="pb-1 font-normal">{market ? asset(market) : group ? GROUPS[group].name : "All markets"}</th>
+                <th className="pb-1 pl-3 font-normal text-right">Total</th>
+                <th className="pb-1 pl-3 font-normal text-right">Per trade</th>
+                <th className="pb-1 pl-3 font-normal text-right">Finished</th>
+              </tr>
+            </thead>
+            <tbody>
+              {STRATEGIES.filter((p) => !plan || p.id === plan).map((p) => {
+                const s = score(windows.get(p.id));
+                return (
+                  <tr key={p.id}>
+                    <td className="py-1">{p.name}</td>
+                    <td className={`py-1 pl-3 text-right font-bold tabular-nums ${color(s?.total ?? 0)}`}>{s ? money(s.total) : "–"}</td>
+                    <td className="py-1 pl-3 text-right"><PerTrade s={s} /></td>
+                    <td className="py-1 pl-3 text-right tabular-nums text-[#a3a3a3]">{(s?.n ?? 0).toLocaleString("en-US")}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="text-xs text-[#737373] mt-3 mb-3">
         {bought ? "Tap a market to see the checks and the math." : "Markets no strategy bought, with the main bot's reason. Tap one for the math."}
       </p>
       <div className="space-y-2">
