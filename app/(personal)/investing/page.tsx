@@ -307,7 +307,7 @@ function Strategy({
   name: string;
   why: string;
   past: string;
-  entry: string[];
+  entry?: string[]; // left out for the main bot, whose shared rules sit above its strategies
   exit: string[];
   s?: Scored; // left out for ideas the bot doesn't trade
   latest?: LatestTrade[];
@@ -340,14 +340,17 @@ function Strategy({
         <p><span className="text-[#ededed]">Why:</span> {why}</p>
         <p><span className="text-[#ededed]">Past prices:</span> {past}</p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {[["To buy, all of these", entry] as const, ["To sell", exit] as const].map(([title, rules]) => (
-            <div key={title}>
-              <h4 className="font-bold text-[#ededed] mb-1">{title}</h4>
-              <ul className="list-disc pl-4 space-y-1">
-                {rules.map((r) => <li key={r}>{r}</li>)}
-              </ul>
-            </div>
-          ))}
+          {[["When it buys, all of these", entry] as const, ["When it sells", exit] as const].map(
+            ([title, rules]) =>
+              rules && (
+                <div key={title}>
+                  <h4 className="font-bold text-[#ededed] mb-1">{title}</h4>
+                  <ul className="list-disc pl-4 space-y-1">
+                    {rules.map((r) => <li key={r}>{r}</li>)}
+                  </ul>
+                </div>
+              )
+          )}
         </div>
         {latest && latest.length > 0 && (
           <div>
@@ -388,13 +391,35 @@ async function Strategies() {
     ),
   ]);
   const live = STRATEGIES.map((p, i) => (
-    <Strategy key={p.id} {...p} {...strategyRules(p.id)} s={score(windows.get(p.id))} latest={latest[i]} />
+    <Strategy
+      key={p.id}
+      {...p}
+      {...strategyRules(p.id)}
+      {...(i < PLANS.length && { entry: undefined })}
+      s={score(windows.get(p.id))}
+      latest={latest[i]}
+    />
   ));
   return (
     <div className="space-y-8">
+      <section>
+        <h2 className="text-lg font-black mb-1">When the main bot buys</h2>
+        <p className="text-xs text-[#737373] mb-3">
+          It checks every open market once. All of these must be true, or it skips that market.
+        </p>
+        <div className={card}>
+          <ol className="list-decimal pl-5 space-y-2 text-sm text-[#a3a3a3] leading-relaxed">
+            {strategyRules("A").entry.map((r) => <li key={r}>{r}</li>)}
+          </ol>
+          <p className="mt-4 text-xs text-[#737373] leading-relaxed">
+            These limits are starting guesses, not proven winners. To see them applied to a real market, open any entry in the{" "}
+            <a href="/investing?tab=log" className="text-blue-400 hover:text-white">Log</a>.
+          </p>
+        </div>
+      </section>
       {[
-        { title: "Main bot", about: "Every buy is played out with three different exits, so they compete on the same trades.", list: live.slice(0, PLANS.length) },
-        { title: "Experiments", about: "Side bets next to the main bot, also $1 of fake money each.", list: live.slice(PLANS.length) },
+        { title: "When the main bot sells", about: "Every buy is played out with three different exits, so they compete on the same trades.", list: live.slice(0, PLANS.length) },
+        { title: "Experiments", about: "Side bets next to the main bot, also $1 of fake money each. Tap one for its own buying and selling rules.", list: live.slice(PLANS.length) },
         { title: "Not traded", about: "Suggested ideas. None has shown a real edge yet.", list: SUGGESTED.map((p) => <Strategy key={p.name} {...p} />) },
       ].map((g) => (
         <section key={g.title}>
