@@ -9,6 +9,31 @@ const PLANS = [
   { id: "C", name: "Hold", about: "No stop, hold to the end" },
 ] as const;
 
+// Side experiments. Rules live in lib/investing/rules.ts (EXPERIMENTS).
+const EXPERIMENTS = [
+  {
+    id: "D",
+    name: "10¢ bounce",
+    about: "Buy a long shot at 8-12¢ between minutes 5 and 10. Sell at 25¢, or ride it to the end.",
+    why: "Matt's idea: don't try to win it all, just catch the upside when a long shot wobbles back.",
+    past: "Lost 20.8% per trade (±3.1). The price got back to 25¢ about 1 time in 5, and it needs to happen about 2 times in 5.",
+  },
+  {
+    id: "E",
+    name: "Momentum alone",
+    about: "The main bot's entry at minute 5 with a rising price at 55-75¢, but ignoring the day's trend. Hold to the end.",
+    why: "Matt's hunch: the last few minutes matter more than the change since yesterday.",
+    past: "Lost 2.5% per trade (±1.4). The day's trend added nothing, so the hunch looks right, but momentum alone didn't cover the fees.",
+  },
+  {
+    id: "F",
+    name: "Heavy favorites",
+    about: "Buy a side at 90-98¢ at minute 5 and hold to the end.",
+    why: "The flip side of the 10¢ bounce: if long shots cost too much, favorites may be a little cheap.",
+    past: "About break-even: +0.3% per trade (±0.8). One loss wipes out about 15 wins.",
+  },
+] as const;
+
 const EXIT_LABELS: Record<string, string> = {
   settled: "held to the end",
   stop: "hit the stop",
@@ -31,6 +56,8 @@ type Decision = {
   investing_trades: Trade[];
 };
 type ByWindow = { plan: string; windows: [number, number, number, number][] }; // window, trades, wins, profit
+type ExperimentTrade = Trade & { ticker: string; side: "yes" | "no"; open_at: string; entry: number };
+type Note = { id: number; created_at: string; title: string; body: string };
 type State = { paused: boolean; last_tick_at: string | null; last_error: string | null };
 
 const ET = "America/New_York";
@@ -46,6 +73,32 @@ const card = "rounded-2xl border border-[#33373d] bg-[#1d2025] p-5";
 const pill = (on: boolean) =>
   `px-3 py-1.5 rounded-lg text-xs border transition-colors ${on ? "border-blue-500 text-white" : "border-[#33373d] text-[#a3a3a3] hover:text-white"}`;
 
+function Score({ rows, goal }: { rows: ByWindow["windows"]; goal?: number }) {
+  if (!rows.length) {
+    return (
+      <>
+        <p className="text-3xl font-black text-[#a3a3a3]">–</p>
+        <p className="text-xs text-[#a3a3a3] mt-2">No finished trades yet.</p>
+      </>
+    );
+  }
+  const s = summarize(rows.map(([, trades, , profit]) => ({ trades, profit })));
+  const total = rows.reduce((sum, r) => sum + r[3], 0);
+  const wins = rows.reduce((sum, r) => sum + r[2], 0);
+  return (
+    <>
+      <p className={`text-3xl font-black ${color(total)}`}>{money(total)}</p>
+      <p className="text-xs text-[#a3a3a3] mt-2 leading-relaxed">
+        {(s.avg * 100).toFixed(1)}% per trade{" "}
+        {Number.isFinite(s.margin) ? `±${(s.margin * 100).toFixed(1)}` : "(too early for a margin)"}
+        <br />
+        {Math.round((wins / s.n) * 100)}% ended up · {s.n.toLocaleString("en-US")}
+        {goal && ` of ${goal.toLocaleString("en-US")}`} trades
+      </p>
+    </>
+  );
+}
+
 export default async function Investing({
   searchParams,
 }: {
@@ -59,7 +112,7 @@ export default async function Investing({
   const market = /^KX\w+15M$/.test(params.market ?? "") ? params.market! : null;
   const link = (m: string | null, s: string) => `/investing?show=${s}${m ? `&market=${m}` : ""}#log`;
 
-  const [[state], byWindow, log, recent] = await Promise.all([
+  const [[state], byWindow, log, recent, notes, ...latest] = await Promise.all([
     rest<State[]>("investing_state?id=eq.1&select=paused,last_tick_at,last_error"),
     rest<ByWindow[]>("investing_by_window?select=plan,windows"),
     rest<Decision[]>(
@@ -67,6 +120,12 @@ export default async function Investing({
         `&taken=is.${show === "trades"}${market ? `&series=eq.${market}` : ""}&order=open_at.desc,ticker&limit=100`
     ),
     rest<{ series: string }[]>("investing_decisions?select=series&order=open_at.desc&limit=1000"),
+    rest<Note[]>("investing_notes?select=id,created_at,title,body&order=created_at.desc&limit=20"),
+    ...EXPERIMENTS.map((e) =>
+      rest<ExperimentTrade[]>(
+        `investing_trades?plan=eq.${e.id}&select=ticker,plan,side,open_at,entry,exit_price,exit_reason,profit&order=open_at.desc,ticker&limit=4`
+      )
+    ),
   ]);
   const windows = new Map(byWindow.map((p) => [p.plan, p.windows]));
   const markets = [...new Set(recent.map((r) => r.series))].sort();
@@ -104,30 +163,66 @@ export default async function Investing({
       </div>
 
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-10">
-        {PLANS.map((p) => {
-          const rows = windows.get(p.id) ?? [];
-          const s = rows.length ? summarize(rows.map(([, trades, , profit]) => ({ trades, profit }))) : null;
-          const total = rows.reduce((sum, r) => sum + r[3], 0);
-          const wins = rows.reduce((sum, r) => sum + r[2], 0);
-          return (
-            <div key={p.id} className={card}>
-              <h2 className="font-black">{p.name}</h2>
-              <p className="text-xs text-[#737373] mb-3 sm:min-h-8">{p.about}</p>
-              <p className={`text-3xl font-black ${color(total)}`}>{s ? money(total) : "–"}</p>
-              {s ? (
-                <p className="text-xs text-[#a3a3a3] mt-2 leading-relaxed">
-                  {(s.avg * 100).toFixed(1)}% per trade{" "}
-                  {Number.isFinite(s.margin) ? `±${(s.margin * 100).toFixed(1)}` : "(too early for a margin)"}
-                  <br />
-                  {Math.round((wins / s.n) * 100)}% ended up · {s.n.toLocaleString("en-US")} of{" "}
-                  {GOAL_TRADES.toLocaleString("en-US")} trades
-                </p>
-              ) : (
-                <p className="text-xs text-[#a3a3a3] mt-2">No finished trades yet.</p>
+        {PLANS.map((p) => (
+          <div key={p.id} className={card}>
+            <h2 className="font-black">{p.name}</h2>
+            <p className="text-xs text-[#737373] mb-3 sm:min-h-8">{p.about}</p>
+            <Score rows={windows.get(p.id) ?? []} goal={GOAL_TRADES} />
+          </div>
+        ))}
+      </section>
+
+      <section className="mb-10">
+        <h2 className="text-lg font-black mb-1">Experiments</h2>
+        <p className="text-xs text-[#737373] mb-3">
+          Side bets next to the main bot, also $1 of fake money each. &quot;Past prices&quot; is six weeks of finished markets.
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          {EXPERIMENTS.map((e, i) => (
+            <div key={e.id} className={card}>
+              <h3 className="font-black">{e.name}</h3>
+              <p className="text-xs text-[#737373] mb-3 sm:min-h-16">{e.about}</p>
+              <Score rows={windows.get(e.id) ?? []} />
+              <div className="mt-4 space-y-2 text-xs text-[#a3a3a3] leading-relaxed">
+                <p><span className="text-[#ededed]">Why:</span> {e.why}</p>
+                <p><span className="text-[#ededed]">Past prices:</span> {e.past}</p>
+              </div>
+              {latest[i].length > 0 && (
+                <ul className="mt-4 pt-3 border-t border-[#33373d] space-y-1 text-xs text-[#a3a3a3]">
+                  {latest[i].map((t) => (
+                    <li key={t.ticker}>
+                      {asset(t.ticker.split("-")[0])} {t.side === "yes" ? "up" : "down"} at {cents(t.entry)}:{" "}
+                      {t.profit === null ? (
+                        "still open"
+                      ) : (
+                        <>
+                          <span className={color(t.profit)}>{money(t.profit)}</span>
+                          {t.exit_reason !== "settled" && ` (sold at ${cents(t.exit_price!)})`}
+                        </>
+                      )}
+                    </li>
+                  ))}
+                </ul>
               )}
             </div>
-          );
-        })}
+          ))}
+        </div>
+      </section>
+
+      <section className="mb-10">
+        <h2 className="text-lg font-black mb-1">Journal</h2>
+        <p className="text-xs text-[#737373] mb-3">What Claude tried, what happened, and what it thinks. Updated by the review every six hours.</p>
+        <div className="space-y-2">
+          {notes.map((n, i) => (
+            <details key={n.id} open={i === 0} className="rounded-lg border border-[#33373d] bg-[#1d2025] px-4 py-3 text-sm">
+              <summary className="cursor-pointer font-bold">
+                {n.title} <span className="font-normal text-xs text-[#737373]">{clock(n.created_at)} ET</span>
+              </summary>
+              <p className="mt-2 whitespace-pre-line text-[#a3a3a3] leading-relaxed">{n.body}</p>
+            </details>
+          ))}
+          {notes.length === 0 && <p className="text-sm text-[#737373]">Nothing written yet.</p>}
+        </div>
       </section>
 
       <section className="mb-10">

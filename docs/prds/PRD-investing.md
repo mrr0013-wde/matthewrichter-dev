@@ -85,20 +85,39 @@ Every entry is paper traded under three exit plans at once, so they compete on i
 
 Paper trades buy at the asking price and sell at the bid, never at the midpoint.
 
+### Side experiments
+
+Three more $1 paper strategies run next to the main bot (added 2026-12-27). Each has one entry and one exit.
+They skip the day trend and volatility checks, and keep the 2¢ gap and $1 fill checks.
+Rules: `EXPERIMENTS` in `lib/investing/rules.ts`.
+
+| Plan | Idea | Rule | Six weeks of past prices |
+|---|---|---|---|
+| **D. 10¢ bounce** | Matt's: catch the upside, don't try to win it all | Buy a side at 8-12¢, minutes 5 to 10. Sell at 25¢, else hold | -20.8% ±3.1 per trade |
+| **E. Momentum alone** | Matt's: momentum matters more than the day's change | Main bot's entry without the day trend. Hold | -2.5% ±1.4 |
+| **F. Heavy favorites** | The flip side of D | Buy a side at 90-98¢ at minute 5. Hold | +0.3% ±0.8 |
+
+Also tested and not run live: 1,047 cheap-entry, momentum and "bet on the reversal" combinations (none profitable on the older four weeks), and trading Kalshi against Coinbase's price on 11 coins. Gaps of 10¢ or more made 8.4% ±7.1 on the older weeks, then lost 9.3% ±7.8 on the newer two.
+
+Section 9's go-live test applies to each experiment too. With more strategies running, a lucky winner is more likely.
+
 ## 7. The page
 
 - **Access:** the existing Google sign-in, which already allows only Matt's account. Every page and data route checks it.
 - **Scoreboard:** profit after fees, win rate, trade count and margin of error, per exit plan.
 - **Today:** open paper trades and a daily summary.
+- **Experiments:** idea, reason, past-price result, live score and latest trades for each one.
+- **Journal:** what was tried and what happened, written by the six-hour review.
 - **Log:** every trade and skipped market, with the reason. Filter by market.
 - **Pause button:** stops new paper trades.
 
 ## 8. Data
 
-Three tables in the shared Supabase project, readable only by the server:
+Four tables in the shared Supabase project, readable only by the server:
 
-- `investing_decisions`: one row per market per 15 minutes, saying taken or skipped and why. Skipped rows are deleted after 30 days.
+- `investing_decisions`: one row per market per 15 minutes, saying taken or skipped and why. Skipped rows are deleted after 30 days, unless an experiment traded them (`investing_cleanup()`).
 - `investing_trades`: one row per paper trade per exit plan, with entry, exit and profit after fees.
+- `investing_notes`: the journal shown on the page. `scripts/investing-note.mjs` reads and adds entries.
 - `investing_state`: one row with the pause switch, the last check, and about 2 days of opening prices per asset.
 
 Minute-by-minute prices are not stored. Kalshi already serves them for free, and they would crowd a database the games share.

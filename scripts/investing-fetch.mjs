@@ -1,15 +1,15 @@
 // Downloads settled Kalshi 15-minute markets and their 1-minute prices for the
 // replay (scripts/investing-replay.mjs). Public data, no key needed.
 // Run: node scripts/investing-fetch.mjs
-// Saves one file per series outside the repo; finished files are skipped, so
-// delete the folder to start over.
-import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+// Saves one file per series outside the repo. Each run adds the markets that
+// finished since the last one; delete the folder to start over.
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
 const API = "https://api.elections.kalshi.com/trade-api/v2";
 const FROM = Date.parse("2026-11-15T00:00:00Z") / 1000; // Kalshi archives older markets elsewhere
-const TO = Date.parse("2026-12-27T00:00:00Z") / 1000;
+const TO = Math.floor(Date.now() / 1000) - 3600; // give Kalshi an hour to post results
 const DIR = join(homedir(), ".cache", "investing-replay");
 
 async function get(path) {
@@ -32,12 +32,12 @@ async function get(path) {
 const secs = (iso) => Date.parse(iso) / 1000;
 const num = (v) => (v === undefined || v === null ? null : Number(v));
 
-async function listMarkets(series) {
+async function listMarkets(series, from) {
   const out = [];
   let cursor = "";
   do {
     const page = await get(
-      `/markets?series_ticker=${series}&status=settled&limit=1000&min_close_ts=${FROM}&max_close_ts=${TO}&cursor=${cursor}`
+      `/markets?series_ticker=${series}&status=settled&limit=1000&min_close_ts=${from}&max_close_ts=${TO}&cursor=${cursor}`
     );
     out.push(...page.markets);
     cursor = page.cursor;
@@ -89,11 +89,14 @@ const { series } = await get("/series");
 const wanted = series.filter((s) => s.frequency === "fifteen_min" && !s.ticker.endsWith("TEST"));
 console.log(`${wanted.length} series`);
 
-const todo = wanted.filter((s) => !existsSync(join(DIR, `${s.ticker}.json`)));
-
-for (let g = 0; g < todo.length; g += SERIES_PER_GROUP) {
+for (let g = 0; g < wanted.length; g += SERIES_PER_GROUP) {
   const group = [];
-  for (const s of todo.slice(g, g + SERIES_PER_GROUP)) group.push({ s, markets: await listMarkets(s.ticker) });
+  for (const s of wanted.slice(g, g + SERIES_PER_GROUP)) {
+    const file = join(DIR, `${s.ticker}.json`);
+    const saved = existsSync(file) ? JSON.parse(readFileSync(file)).markets : [];
+    const from = saved.length ? saved.at(-1).close + 1 : FROM;
+    group.push({ s, file, saved, markets: await listMarkets(s.ticker, from) });
+  }
 
   const queue = batches(group.flatMap((x) => x.markets));
   await Promise.all(
@@ -111,11 +114,10 @@ for (let g = 0; g < todo.length; g += SERIES_PER_GROUP) {
     })
   );
 
-  for (const { s, markets } of group) {
-    const file = join(DIR, `${s.ticker}.json`);
+  for (const { s, file, saved, markets } of group) {
     const full = markets.filter((m) => m.minutes.every(Boolean)).length;
-    writeFileSync(file + ".tmp", JSON.stringify({ series: s.ticker, category: s.category, feeType: s.fee_type, feeMultiplier: s.fee_multiplier, markets }));
+    writeFileSync(file + ".tmp", JSON.stringify({ series: s.ticker, category: s.category, feeType: s.fee_type, feeMultiplier: s.fee_multiplier, markets: [...saved, ...markets] }));
     renameSync(file + ".tmp", file);
-    console.log(`${s.ticker} (${s.category}): ${markets.length} markets, ${full} with every minute`);
+    console.log(`${s.ticker} (${s.category}): ${markets.length} new markets, ${full} with every minute`);
   }
 }

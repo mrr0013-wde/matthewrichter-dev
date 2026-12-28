@@ -47,23 +47,35 @@ export function backdrop(history: Strike[]): Backdrop {
 
 // Bid and ask are for "yes". Buying "no" at x is the same as selling "yes" at 1 - x.
 export type Quote = { bid: number; ask: number };
+export type Book = Quote & { bidSize: number; askSize: number };
+
+// The side that costs at least `low` and less than `high`, if there is one.
+function sideCosting(now: Quote, low: number, high: number): { side: "yes" | "no"; price: number } | null {
+  const inRange = (p: number) => p >= low - 1e-9 && p < high - 1e-9;
+  if (inRange(now.ask)) return { side: "yes", price: now.ask };
+  if (inRange(1 - now.bid)) return { side: "no", price: 1 - now.bid };
+  return null;
+}
+const tightGap = (now: Quote) => now.ask > now.bid && now.ask - now.bid <= MAX_SPREAD + 1e-9;
+const canFill = (now: Book, side: "yes" | "no", price: number) =>
+  (side === "yes" ? now.askSize : now.bidSize) >= 1 / (price + takerFee(price));
+const rising = (now: Quote, before: Quote | null, side: "yes" | "no") =>
+  before !== null && (now.bid + now.ask - before.bid - before.ask) * (side === "yes" ? 1 : -1) > 1e-9;
 
 export function checkEntry(
-  now: Quote & { bidSize: number; askSize: number },
+  now: Book,
   before: Quote | null, // the quote MOMENTUM_MINUTES ago
   bg: Backdrop
 ): { side: "yes" | "no"; price: number; reasons: string[] } | { side: null; reasons: string[] } {
-  const inRange = (p: number) => p >= ENTRY_LOW && p < ENTRY_HIGH;
-  const side = inRange(now.ask) ? "yes" : inRange(1 - now.bid) ? "no" : null;
-  if (!side) return { side, reasons: ["Neither side costs 55-75¢"] };
+  const pick = sideCosting(now, ENTRY_LOW, ENTRY_HIGH);
+  if (!pick) return { side: null, reasons: ["Neither side costs 55-75¢"] };
 
-  const price = side === "yes" ? now.ask : 1 - now.bid;
+  const { side, price } = pick;
   const sign = side === "yes" ? 1 : -1;
-  const onOffer = side === "yes" ? now.askSize : now.bidSize;
   const reasons: string[] = [];
-  if (now.ask <= now.bid || now.ask - now.bid > MAX_SPREAD + 1e-9) reasons.push("Gap between buy and sell price is over 2¢");
-  if (onOffer < 1 / (price + takerFee(price))) reasons.push("Not enough on offer to fill $1");
-  if (!before || (now.bid + now.ask - before.bid - before.ask) * sign <= 1e-9) reasons.push("Price isn't rising");
+  if (!tightGap(now)) reasons.push("Gap between buy and sell price is over 2¢");
+  if (!canFill(now, side, price)) reasons.push("Not enough on offer to fill $1");
+  if (!rising(now, before, side)) reasons.push("Price isn't rising");
   if (bg.day * sign <= 0 || bg.today * sign <= 0) reasons.push("Day trend doesn't agree");
   if (!bg.calm) reasons.push("Unusually flat or wild, or too little history");
   return { side, price, reasons };
@@ -81,6 +93,34 @@ export const EXIT_PLANS: Record<"A" | "B" | "C", ExitPlan> = {
   B: { stop: 0.15, takeProfit: 0.92, trail: { from: 0.2, to: 0.1 }, sellGreenLastMinute: true },
   C: {},
 };
+
+// Side experiments, paper traded next to the main bot. Each has its own entry and
+// exit, and skips the main bot's day trend and calm checks.
+export const EXPERIMENTS: Record<
+  "D" | "E" | "F",
+  { low: number; high: number; lastMinute: number; momentum?: boolean; exit: ExitPlan }
+> = {
+  D: { low: 0.08, high: 0.12, lastMinute: 10, exit: { takeProfit: 0.25 } }, // buy near 10c, sell at 25c
+  E: { low: ENTRY_LOW, high: ENTRY_HIGH, lastMinute: ENTRY_MINUTE, momentum: true, exit: {} }, // momentum alone
+  F: { low: 0.9, high: 0.99, lastMinute: ENTRY_MINUTE, exit: {} }, // heavy favorites
+};
+export const LAST_EXPERIMENT_MINUTE = Math.max(...Object.values(EXPERIMENTS).map((e) => e.lastMinute));
+
+export type PlanId = keyof typeof EXIT_PLANS | keyof typeof EXPERIMENTS;
+export const exitPlan = (id: PlanId): ExitPlan =>
+  id in EXPERIMENTS ? EXPERIMENTS[id as keyof typeof EXPERIMENTS].exit : EXIT_PLANS[id as keyof typeof EXIT_PLANS];
+
+// What the experiments would buy in one market at this minute. The bot asks every
+// minute from ENTRY_MINUTE on, and keeps only the first buy per experiment and market.
+export function experimentEntries(now: Book, before: Quote | null, minute: number) {
+  if (!tightGap(now)) return [];
+  return (Object.keys(EXPERIMENTS) as (keyof typeof EXPERIMENTS)[]).flatMap((plan) => {
+    const e = EXPERIMENTS[plan];
+    const pick = minute >= ENTRY_MINUTE && minute <= e.lastMinute ? sideCosting(now, e.low, e.high) : null;
+    if (!pick || !canFill(now, pick.side, pick.price) || (e.momentum && !rising(now, before, pick.side))) return [];
+    return [{ plan, ...pick }];
+  });
+}
 
 export type ExitReason = "stop" | "trail" | "take_profit" | "last_minute";
 

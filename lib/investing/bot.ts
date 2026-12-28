@@ -2,12 +2,17 @@ import { rest } from "@/lib/personal/db";
 import {
   ENTRY_MINUTE,
   EXIT_PLANS,
+  LAST_EXPERIMENT_MINUTE,
   MOMENTUM_MINUTES,
   WINDOW,
   backdrop,
   checkEntry,
+  exitPlan,
   exitReason,
+  experimentEntries,
   profit,
+  type Book,
+  type PlanId,
   type Quote,
   type Strike,
 } from "./rules";
@@ -17,7 +22,6 @@ import {
 
 const KALSHI = "https://api.elections.kalshi.com/trade-api/v2";
 const HISTORY = 200; // past markets per asset, a little over 2 days
-const KEEP_SKIPPED_DAYS = 30;
 
 type KalshiMarket = {
   ticker: string;
@@ -35,7 +39,7 @@ type KalshiMarket = {
 type OpenTrade = {
   id: number;
   ticker: string;
-  plan: keyof typeof EXIT_PLANS;
+  plan: PlanId;
   side: "yes" | "no";
   open_at: string;
   close_at: string;
@@ -48,6 +52,11 @@ type State = { paused: boolean; strikes: Record<string, [number, number][]> };
 const secs = (iso: string) => Date.parse(iso) / 1000;
 const iso = (s: number) => new Date(s * 1000).toISOString();
 const quote = (m: KalshiMarket): Quote => ({ bid: Number(m.yes_bid_dollars), ask: Number(m.yes_ask_dollars) });
+const book = (m: KalshiMarket): Book => ({
+  ...quote(m),
+  bidSize: Number(m.yes_bid_size_fp),
+  askSize: Number(m.yes_ask_size_fp),
+});
 
 async function kalshi<T>(path: string): Promise<T> {
   for (let attempt = 0; ; attempt++) {
@@ -94,7 +103,7 @@ async function checkOpenTrades(now: number) {
     const q = quote(m);
     const bid = t.side === "yes" ? q.bid : 1 - q.ask;
     const peak = Math.max(t.peak, bid);
-    const reason = exitReason(EXIT_PLANS[t.plan], { entry: t.entry, peak, bid, minutesLeft: WINDOW / 60 - minute });
+    const reason = exitReason(exitPlan(t.plan), { entry: t.entry, peak, bid, minutesLeft: WINDOW / 60 - minute });
     if (reason) {
       await patch(row, {
         peak,
@@ -169,7 +178,7 @@ async function lookForTrades(open: number, state: State) {
     const series = m.ticker.split("-")[0];
     strikes[series] = await history(series, open, m.floor_strike!, strikes[series] ?? []);
     const bg = backdrop(strikes[series].map(([t, strike]): Strike => ({ open: t, strike })));
-    const now = { ...quote(m), bidSize: Number(m.yes_bid_size_fp), askSize: Number(m.yes_ask_size_fp) };
+    const now = book(m);
     const entry = checkEntry(now, before.get(m.ticker) ?? null, bg);
     decisions.push({
       ticker: m.ticker,
@@ -212,7 +221,31 @@ async function lookForTrades(open: number, state: State) {
     });
   }
   await patch("investing_state?id=eq.1", { strikes });
+  await tryExperiments(open, ENTRY_MINUTE, markets.filter((m) => isNew.has(m.ticker)), before);
   return { decisions: isNew.size, taken: taken.length };
+}
+
+// Buys for the side experiments. A trade needs its market's decision row, so only
+// pass markets that have one. Each experiment buys a market once: later tries for
+// the same market and plan are ignored by the database.
+async function tryExperiments(open: number, minute: number, markets: KalshiMarket[], before: Map<string, Quote | null>) {
+  const buys = markets.flatMap((m) =>
+    experimentEntries(book(m), before.get(m.ticker) ?? null, minute).map((e) => ({
+      ticker: m.ticker,
+      plan: e.plan,
+      side: e.side,
+      open_at: iso(open),
+      close_at: iso(open + WINDOW),
+      entry: e.price,
+      peak: e.price,
+    }))
+  );
+  if (!buys.length) return;
+  await rest("investing_trades?on_conflict=ticker,plan", {
+    method: "POST",
+    body: JSON.stringify(buys),
+    prefer: "resolution=ignore-duplicates,return=minimal",
+  });
 }
 
 export async function runBot(now = Date.now() / 1000) {
@@ -221,14 +254,18 @@ export async function runBot(now = Date.now() / 1000) {
 
   const closed = await checkOpenTrades(now);
   let looked = { decisions: 0, taken: 0 };
-  if (!paused && Math.floor((now - open) / 60) === ENTRY_MINUTE) {
+  const minute = Math.floor((now - open) / 60);
+  if (!paused && minute > ENTRY_MINUTE && minute <= LAST_EXPERIMENT_MINUTE) {
+    const decided = await rest<{ ticker: string }[]>(`investing_decisions?open_at=eq.${iso(open)}&select=ticker`);
+    const known = new Set(decided.map((d) => d.ticker));
+    await tryExperiments(open, minute, (await currentMarkets(open)).filter((m) => known.has(m.ticker)), new Map());
+  }
+  if (!paused && minute === ENTRY_MINUTE) {
     const [state] = await rest<State[]>("investing_state?id=eq.1&select=paused,strikes");
     looked = await lookForTrades(open, state);
     if (open % 86400 === 0) {
-      await rest(`investing_decisions?taken=is.false&open_at=lt.${iso(open - KEEP_SKIPPED_DAYS * 86400)}`, {
-        method: "DELETE",
-        prefer: "return=minimal",
-      });
+      // Skipped markets that nothing traded, older than 30 days
+      await rest("rpc/investing_cleanup", { method: "POST", body: "{}", prefer: "return=minimal" });
     }
   }
   return { paused, closed, ...looked };
