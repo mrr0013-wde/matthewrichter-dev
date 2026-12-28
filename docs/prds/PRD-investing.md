@@ -104,8 +104,8 @@ Section 9's go-live test applies to each experiment too. With more strategies ru
 ## 7. The page
 
 - **Access:** the existing Google sign-in, which already allows only Matt's account. Every page and data route checks it.
-- **Overview tab:** average profit per trade with its margin, trade count and a verdict for every strategy, then profit by day and the latest journal entry. The verdict is "Too early" until a strategy has 300 trades and its whole margin is above or below zero.
-- **Strategies tab:** the idea, past-price result, live totals, rules and latest trades for each strategy, plus suggested ideas the bot doesn't trade.
+- **Overview tab:** average profit per trade with its margin, trade count and a verdict for every strategy, then profit by day, when the last main bot trade finished, and the latest journal entry. An open page reloads its numbers every minute. The verdict is "Too early" until a strategy has 300 trades and its whole margin is above or below zero.
+- **Strategies tab:** the idea, past-price result, live totals, latest trades and a flow chart of the gates and sell checks for each strategy (`strategyFlow` in `lib/investing/explain.ts`, built from the bot's own numbers), plus suggested ideas the bot doesn't trade.
 - **Log tab:** every market at least one strategy bought, or every market none did, with the reason. Filter by strategy, type (crypto, metals, oil & gas, currencies, stocks, treasuries), then market. A table totals every finished trade that matches the filters, per strategy. Open a market to see each gate and the profit math (`lib/investing/explain.ts`).
 - **Journal tab:** what was tried and what happened, written by the six-hour review.
 - **Pause button:** stops new paper trades.

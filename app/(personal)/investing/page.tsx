@@ -1,8 +1,10 @@
+import { Fragment } from "react";
 import { rest } from "@/lib/personal/db";
 import { isAuthed } from "@/lib/personal/auth";
 import { summarize } from "@/lib/investing/rules";
-import { explainEntry, explainExit, strategyRules, type Facts, type SavedTrade } from "@/lib/investing/explain";
+import { explainEntry, explainExit, strategyFlow, type Facts, type Flow, type SavedTrade } from "@/lib/investing/explain";
 import { setPaused } from "./actions";
+import { AutoRefresh } from "./auto-refresh";
 
 // The main bot's three exits. "Past" is six weeks of prices up to Dec 27, 2026.
 const PLANS = [
@@ -61,24 +63,42 @@ const SUGGESTED = [
     about: "The main bot's entry, but only in markets that open between 6 PM and midnight ET.",
     why: "It's the only time of day that came close to break-even with the main bot's rules.",
     past: "+0.3% per trade (±4.5) on 1,754 trades. It lost 2.4% on the older four weeks and made 5.8% on the newer two, so it could easily be luck.",
-    entry: ["Everything the main bot requires.", "The market opened between 6 PM and midnight ET."],
-    exit: ["Always hold to the end."],
+    flow: {
+      start: "Any open 15-minute market, 5 minutes in",
+      gates: [
+        { ask: "Did it open between 6 PM and midnight ET?", no: "Skip" },
+        { ask: "Does it pass every main bot gate above?", no: "Skip" },
+      ],
+      checks: [],
+    },
   },
   {
     name: "Early commodity favorites",
     about: "Buy a strong favorite in metals, oil or gas at minute 3 and hold to the end.",
     why: "Commodity favorites looked slightly cheap early on, before the price caught up.",
     past: "+0.2% per trade (±2.1) on 1,441 trades: +1.0% on the older four weeks, −1.5% on the newer two. About break-even.",
-    entry: ["Metals, oil or gas only.", "3 minutes in.", "Up or down costs 85¢ up to 95¢.", "The gap between the buy and sell price is 2¢ or less."],
-    exit: ["Always hold to the end."],
+    flow: {
+      start: "Any metals, oil or gas market, 3 minutes in",
+      gates: [
+        { ask: "Does up or down cost 85¢ to just under 95¢? That's the side to buy.", no: "Skip" },
+        { ask: "Is the gap between the buy and sell price 2¢ or less?", no: "Skip" },
+      ],
+      checks: [],
+    },
   },
   {
     name: "Patient orders",
     about: "Same picks as the main bot, but offer a lower price and wait for someone to take it.",
     why: "Every trade now pays Kalshi's fee and the gap between the buy and sell price. Waiting could avoid both.",
     past: "Not tested. Past prices don't show whether an offer would have been taken, and the ones that get taken are often the bad ones.",
-    entry: ["Everything the main bot requires.", "Offer what other buyers are bidding, not the asking price.", "Cancel if nobody takes it within 2 minutes."],
-    exit: ["Always hold to the end."],
+    flow: {
+      start: "Any open 15-minute market, 5 minutes in",
+      gates: [
+        { ask: "Does it pass every main bot gate above?", no: "Skip" },
+        { ask: "Offer what other buyers are bidding. Does someone take it within 2 minutes?", no: "Cancel" },
+      ],
+      checks: [],
+    },
   },
 ];
 
@@ -206,9 +226,12 @@ async function getFilteredWindows(filter: string) {
 }
 
 async function Overview({ allDays }: { allDays: boolean }) {
-  const [windows, [note]] = await Promise.all([
+  const [windows, [note], [last]] = await Promise.all([
     getWindows(),
     rest<Note[]>("investing_notes?select=id,created_at,title,body&order=created_at.desc&limit=1"),
+    rest<{ exited_at: string }[]>(
+      `investing_trades?plan=in.(${PLANS.map((p) => p.id)})&exited_at=not.is.null&select=exited_at&order=exited_at.desc&limit=1`
+    ),
   ]);
 
   // Newest day first: profit per plan, with the experiments added together.
@@ -264,7 +287,10 @@ async function Overview({ allDays }: { allDays: boolean }) {
       </section>
 
       <section className="mb-6">
-        <h2 className="text-lg font-black mb-3">By day</h2>
+        <h2 className="text-lg font-black mb-1">By day</h2>
+        <p className="text-xs text-[#737373] mb-3">
+          {last && `Last main bot trade finished ${clock(last.exited_at)} ET. `}Totals only move when a trade finishes.
+        </p>
         <div className={`${card} overflow-x-auto`}>
           <table className="w-full text-sm">
             <thead>
@@ -313,13 +339,65 @@ async function Overview({ allDays }: { allDays: boolean }) {
   );
 }
 
+// Top to bottom: the start, every gate, the buy, the sell checks, the end.
+function FlowChart({ flow }: { flow: Flow }) {
+  const grid = "grid grid-cols-[1fr_auto_4.75rem] items-center gap-x-2 gap-y-1";
+  const box = "rounded-lg border px-3 py-2 text-[#ededed]";
+  const down = (label = "") => <p className="col-start-1 text-center text-[#a3a3a3]">↓ {label}</p>;
+  const step = (ask: string, answer: string, result: string, tone: string) => (
+    <>
+      <p className={`${box} col-start-1 border-[#4b5058]`}>{ask}</p>
+      <span className="whitespace-nowrap text-[#a3a3a3]">{answer} →</span>
+      <p className={`rounded-lg border px-1 py-2 text-center ${tone}`}>{result}</p>
+    </>
+  );
+  return (
+    <div className="max-w-xl text-xs leading-snug">
+      <div className={grid}>
+        <p className={`${box} col-start-1 border-blue-500 text-center`}>{flow.start}</p>
+        {down()}
+        {flow.gates.map((g) => (
+          <Fragment key={g.ask}>
+            {step(g.ask, "no", g.no, "border-red-400/50 text-red-400")}
+            {down("yes")}
+          </Fragment>
+        ))}
+        {flow.gates.length > 0 && <p className={`${box} col-start-1 border-emerald-400 text-center font-bold`}>Buy $1 of that side, fee included</p>}
+        {flow.checks && (
+          <>
+            {flow.gates.length > 0 && down()}
+            {flow.checks.length > 0 && (
+              <>
+                <div className={`${grid} col-span-3 rounded-xl border border-dashed border-[#4b5058] p-2`}>
+                  <p className="col-span-3 text-center text-[#a3a3a3]">Every minute until the last one, in this order</p>
+                  {flow.checks.map((c) => (
+                    <Fragment key={c.ask}>
+                      {step(c.ask, "yes", c.sell, "border-amber-400/50 text-amber-400")}
+                      {down("no")}
+                    </Fragment>
+                  ))}
+                  <p className={`${box} col-start-1 border-[#4b5058] text-center`}>Keep holding ↻</p>
+                </div>
+                {down("still holding")}
+              </>
+            )}
+            <p className={`${box} col-start-1 border-blue-500 text-center`}>
+              {flow.checks.length === 0 && "Hold to the end. "}Market closes: each contract pays $1 if right, $0 if wrong
+            </p>
+          </>
+        )}
+      </div>
+      {flow.note && <p className="mt-2 text-[#737373]">{flow.note}</p>}
+    </div>
+  );
+}
+
 function Strategy({
   about,
   name,
   why,
   past,
-  entry,
-  exit,
+  flow,
   s,
   latest,
 }: {
@@ -327,8 +405,7 @@ function Strategy({
   name: string;
   why: string;
   past: string;
-  entry?: string[]; // left out for the main bot, whose shared rules sit above its strategies
-  exit: string[];
+  flow: Flow;
   s?: Scored; // left out for ideas the bot doesn't trade
   latest?: LatestTrade[];
 }) {
@@ -359,19 +436,7 @@ function Strategy({
         )}
         <p><span className="text-[#ededed]">Why:</span> {why}</p>
         <p><span className="text-[#ededed]">Past prices:</span> {past}</p>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {[["When it buys, all of these", entry] as const, ["When it sells", exit] as const].map(
-            ([title, rules]) =>
-              rules && (
-                <div key={title}>
-                  <h4 className="font-bold text-[#ededed] mb-1">{title}</h4>
-                  <ul className="list-disc pl-4 space-y-1">
-                    {rules.map((r) => <li key={r}>{r}</li>)}
-                  </ul>
-                </div>
-              )
-          )}
-        </div>
+        <FlowChart flow={flow} />
         {latest && latest.length > 0 && (
           <div>
             <h4 className="font-bold text-[#ededed] mb-1">Latest trades</h4>
@@ -410,12 +475,12 @@ async function Strategies() {
       )
     ),
   ]);
+  const main = strategyFlow("A");
   const live = STRATEGIES.map((p, i) => (
     <Strategy
       key={p.id}
       {...p}
-      {...strategyRules(p.id)}
-      {...(i < PLANS.length && { entry: undefined })}
+      flow={i < PLANS.length ? { ...strategyFlow(p.id), start: "The main bot buys (gates above)", gates: [] } : strategyFlow(p.id)}
       s={score(windows.get(p.id))}
       latest={latest[i]}
     />
@@ -425,12 +490,10 @@ async function Strategies() {
       <section>
         <h2 className="text-lg font-black mb-1">When the main bot buys</h2>
         <p className="text-xs text-[#737373] mb-3">
-          It checks every open market once. All of these must be true, or it skips that market.
+          It checks every open market once. Every answer must be yes, or it skips that market.
         </p>
         <div className={card}>
-          <ol className="list-decimal pl-5 space-y-2 text-sm text-[#a3a3a3] leading-relaxed">
-            {strategyRules("A").entry.map((r) => <li key={r}>{r}</li>)}
-          </ol>
+          <FlowChart flow={{ start: main.start, gates: main.gates }} />
           <p className="mt-4 text-xs text-[#737373] leading-relaxed">
             These limits are starting guesses, not proven winners. To see them applied to a real market, open any entry in the{" "}
             <a href="/investing?tab=log" className="text-blue-400 hover:text-white">Log</a>.
@@ -438,8 +501,8 @@ async function Strategies() {
         </div>
       </section>
       {[
-        { title: "When the main bot sells", about: "Every buy is played out with three different exits, so they compete on the same trades.", list: live.slice(0, PLANS.length) },
-        { title: "Experiments", about: "Side bets next to the main bot, also $1 of fake money each. Tap one for its own buying and selling rules.", list: live.slice(PLANS.length) },
+        { title: "When the main bot sells", about: "Every buy is played out with three different exits, so they compete on the same trades. Tap one for its flow chart.", list: live.slice(0, PLANS.length) },
+        { title: "Experiments", about: "Side bets next to the main bot, also $1 of fake money each. Tap one for its flow chart.", list: live.slice(PLANS.length) },
         { title: "Not traded", about: "Suggested ideas. None has shown a real edge yet.", list: SUGGESTED.map((p) => <Strategy key={p.name} {...p} />) },
       ].map((g) => (
         <section key={g.title}>
@@ -648,6 +711,7 @@ export default async function Investing({ searchParams }: { searchParams: Promis
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
+      <AutoRefresh />
       <div className="flex items-start justify-between gap-4 mb-6">
         <div>
           <h1 className="text-2xl font-black">Kalshi paper bot</h1>
