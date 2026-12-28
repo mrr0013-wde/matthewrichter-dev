@@ -22,15 +22,8 @@ export type Backdrop = { day: number; today: number; calm: boolean };
 // before it. `history` is oldest first and ends with the current market.
 export function backdrop(history: Strike[]): Backdrop {
   const now = history[history.length - 1];
-  const strikes = new Map(history.map((h) => [h.open, h.strike]));
-  // Latest known price at or up to 2 hours before `t` (markets close overnight and on weekends).
-  const at = (t: number) => {
-    for (let k = 0; k <= 8; k++) {
-      const strike = strikes.get(t - k * WINDOW);
-      if (strike) return strike;
-    }
-    return null;
-  };
+  // Latest known price at or before `t`. Over a weekend that is Friday's last price.
+  const at = (t: number) => history.findLast((h) => h.open <= t)?.strike ?? null;
   const moves = history
     .slice(-193)
     .map((h, i, all) =>
