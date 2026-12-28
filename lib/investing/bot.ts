@@ -188,7 +188,7 @@ async function lookForTrades(open: number, state: State) {
       side: entry.side,
       price: entry.side ? entry.price : null,
       reasons: entry.reasons,
-      facts: { bid: now.bid, ask: now.ask, before: before.get(m.ticker) ?? null, ...bg },
+      facts: { ...now, before: before.get(m.ticker) ?? null, ...bg },
     });
   }
 

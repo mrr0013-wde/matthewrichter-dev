@@ -108,7 +108,7 @@ Section 9's go-live test applies to each experiment too. With more strategies ru
 - **Today:** open paper trades and a daily summary.
 - **Experiments:** idea, reason, past-price result, live score and latest trades for each one.
 - **Journal:** what was tried and what happened, written by the six-hour review.
-- **Log:** every trade and skipped market, with the reason. Filter by market.
+- **Log:** every trade and skipped market, with the reason. Filter by type (crypto, metals, oil & gas, currencies, stocks, treasuries), then by market. Open one to see each gate and the profit math (`lib/investing/explain.ts`).
 - **Pause button:** stops new paper trades.
 
 ## 8. Data

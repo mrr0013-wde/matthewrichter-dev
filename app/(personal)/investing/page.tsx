@@ -1,6 +1,7 @@
 import { rest } from "@/lib/personal/db";
 import { isAuthed } from "@/lib/personal/auth";
-import { summarize } from "@/lib/investing/rules";
+import { EXPERIMENTS as EXPERIMENT_RULES, summarize } from "@/lib/investing/rules";
+import { explainEntry, explainExit, type Facts, type SavedTrade } from "@/lib/investing/explain";
 import { setPaused } from "./actions";
 
 const PLANS = [
@@ -44,7 +45,28 @@ const EXIT_LABELS: Record<string, string> = {
 
 const GOAL_TRADES = 2000;
 
-type Trade = { plan: string; exit_price: number | null; exit_reason: string | null; profit: number | null };
+// Log filters. A market missing here shows up under "Other".
+const GROUPS: Record<string, { name: string; markets: string[] }> = {
+  crypto: { name: "Crypto", markets: ["BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "NEAR", "ZEC", "ADA", "BCH", "TON"] },
+  metals: { name: "Metals", markets: ["GOLD", "SILVER", "COPPER", "PLATINUM", "PALLADIUM"] },
+  energy: { name: "Oil & gas", markets: ["WTI", "BRENT", "NATGAS"] },
+  currencies: { name: "Currencies", markets: ["EURUSD", "GBPUSD", "AUDUSD", "USDJPY", "USDCAD", "USDMXN"] },
+  stocks: { name: "Stocks", markets: ["INX", "NDQ", "DJIA"] },
+  treasuries: { name: "Treasuries", markets: ["2YRRATE", "5YRRATE", "10YRRATE", "30YRRATE"] },
+  other: { name: "Other", markets: [] },
+};
+const NAMES: Record<string, string> = {
+  INX: "S&P 500", NDQ: "NASDAQ 100", DJIA: "DOW",
+  "2YRRATE": "2-YEAR", "5YRRATE": "5-YEAR", "10YRRATE": "10-YEAR", "30YRRATE": "30-YEAR",
+};
+const PLAN_NAMES: Record<string, string> = Object.fromEntries([...PLANS, ...EXPERIMENTS].map((p) => [p.id, p.name]));
+const GATE_STYLE = {
+  pass: { mark: "✓", color: "text-emerald-400" },
+  fail: { mark: "✗", color: "text-red-400" },
+  "not checked": { mark: "–", color: "text-[#737373]" },
+};
+
+type Trade = SavedTrade;
 type Decision = {
   ticker: string;
   series: string;
@@ -53,10 +75,11 @@ type Decision = {
   side: "yes" | "no" | null;
   price: number | null;
   reasons: string[];
+  facts: Facts;
   investing_trades: Trade[];
 };
 type ByWindow = { plan: string; windows: [number, number, number, number][] }; // window, trades, wins, profit
-type ExperimentTrade = Trade & { ticker: string; side: "yes" | "no"; open_at: string; entry: number };
+type ExperimentTrade = Trade & { ticker: string; side: "yes" | "no"; open_at: string };
 type Note = { id: number; created_at: string; title: string; body: string };
 type State = { paused: boolean; last_tick_at: string | null; last_error: string | null };
 
@@ -64,7 +87,11 @@ const ET = "America/New_York";
 const day = (ms: number) => new Date(ms).toLocaleDateString("en-US", { timeZone: ET, month: "short", day: "numeric" });
 const clock = (iso: string) =>
   new Date(iso).toLocaleString("en-US", { timeZone: ET, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-const asset = (series: string) => series.replace(/^KX/, "").replace(/15M$/, "");
+const asset = (series: string) => {
+  const name = series.replace(/^KX/, "").replace(/15M$/, "");
+  return NAMES[name] ?? name;
+};
+const seriesIn = (group: string) => GROUPS[group].markets.map((m) => `KX${m}15M`);
 const money = (n: number) => `${n < 0 ? "-" : "+"}$${Math.abs(n).toFixed(2)}`;
 const cents = (n: number) => `${Number((n * 100).toFixed(1))}¢`;
 const color = (n: number) => (n > 0 ? "text-emerald-400" : n < 0 ? "text-red-400" : "text-[#a3a3a3]");
@@ -102,33 +129,40 @@ function Score({ rows, goal }: { rows: ByWindow["windows"]; goal?: number }) {
 export default async function Investing({
   searchParams,
 }: {
-  searchParams: Promise<{ market?: string; show?: string }>;
+  searchParams: Promise<{ market?: string; group?: string; show?: string }>;
 }) {
   // The layout shows the sign-in card, but a layout alone does not protect page data.
   if (!(await isAuthed())) return null;
 
   const params = await searchParams;
   const show = params.show === "skipped" ? "skipped" : "trades";
-  const market = /^KX\w+15M$/.test(params.market ?? "") ? params.market! : null;
-  const link = (m: string | null, s: string) => `/investing?show=${s}${m ? `&market=${m}` : ""}#log`;
+  const group = Object.hasOwn(GROUPS, params.group ?? "") ? params.group! : null;
+  const market = group && seriesIn(group).includes(params.market ?? "") ? params.market! : null;
+  const link = (s: string, g: string | null, m: string | null = null) =>
+    `/investing?show=${s}${g ? `&group=${g}` : ""}${m ? `&market=${m}` : ""}#log`;
+  const filter = market
+    ? `&series=eq.${market}`
+    : group === "other"
+      ? `&series=not.in.(${Object.keys(GROUPS).flatMap(seriesIn).join(",")})`
+      : group
+        ? `&series=in.(${seriesIn(group).join(",")})`
+        : "";
 
-  const [[state], byWindow, log, recent, notes, ...latest] = await Promise.all([
+  const [[state], byWindow, log, notes, ...latest] = await Promise.all([
     rest<State[]>("investing_state?id=eq.1&select=paused,last_tick_at,last_error"),
     rest<ByWindow[]>("investing_by_window?select=plan,windows"),
     rest<Decision[]>(
-      `investing_decisions?select=ticker,series,open_at,taken,side,price,reasons,investing_trades(plan,exit_price,exit_reason,profit)` +
-        `&taken=is.${show === "trades"}${market ? `&series=eq.${market}` : ""}&order=open_at.desc,ticker&limit=100`
+      `investing_decisions?select=ticker,series,open_at,taken,side,price,reasons,facts,investing_trades(plan,entry,peak,exit_price,exit_reason,profit)` +
+        `&taken=is.${show === "trades"}${filter}&order=open_at.desc,ticker&limit=100`
     ),
-    rest<{ series: string }[]>("investing_decisions?select=series&order=open_at.desc&limit=1000"),
     rest<Note[]>("investing_notes?select=id,created_at,title,body&order=created_at.desc&limit=20"),
     ...EXPERIMENTS.map((e) =>
       rest<ExperimentTrade[]>(
-        `investing_trades?plan=eq.${e.id}&select=ticker,plan,side,open_at,entry,exit_price,exit_reason,profit&order=open_at.desc,ticker&limit=4`
+        `investing_trades?plan=eq.${e.id}&select=ticker,plan,side,open_at,entry,peak,exit_price,exit_reason,profit&order=open_at.desc,ticker&limit=4`
       )
     ),
   ]);
   const windows = new Map(byWindow.map((p) => [p.plan, p.windows]));
-  const markets = [...new Set(recent.map((r) => r.series))].sort();
 
   // Newest day first: profit and trade count per plan.
   const days = new Map<string, Record<string, { profit: number; trades: number }>>();
@@ -257,53 +291,102 @@ export default async function Investing({
       </section>
 
       <section id="log">
-        <h2 className="text-lg font-black mb-3">Log</h2>
+        <h2 className="text-lg font-black mb-1">Log</h2>
+        <p className="text-xs text-[#737373] mb-3">Tap a market to see every gate it was checked against, and the math.</p>
         <div className="flex flex-wrap gap-2 mb-2">
-          <a href={link(market, "trades")} className={pill(show === "trades")}>Trades</a>
-          <a href={link(market, "skipped")} className={pill(show === "skipped")}>Skipped</a>
+          <a href={link("trades", group, market)} className={pill(show === "trades")}>Trades</a>
+          <a href={link("skipped", group, market)} className={pill(show === "skipped")}>Skipped</a>
         </div>
-        <div className="flex flex-wrap gap-2 mb-4">
-          <a href={link(null, show)} className={pill(!market)}>All markets</a>
-          {markets.map((m) => (
-            <a key={m} href={link(m, show)} className={pill(market === m)}>{asset(m)}</a>
+        <div className="flex flex-wrap gap-2 mb-2">
+          <a href={link(show, null)} className={pill(!group)}>Everything</a>
+          {Object.entries(GROUPS).map(([id, g]) => (
+            <a key={id} href={link(show, id)} className={pill(group === id)}>{g.name}</a>
           ))}
         </div>
-        <div className="space-y-2">
+        {group && group !== "other" && (
+          <div className="flex flex-wrap gap-2 mb-2">
+            <a href={link(show, group)} className={pill(!market)}>All {GROUPS[group].name.toLowerCase()}</a>
+            {seriesIn(group).map((m) => (
+              <a key={m} href={link(show, group, m)} className={pill(market === m)}>{asset(m)}</a>
+            ))}
+          </div>
+        )}
+        <div className="space-y-2 mt-4">
           {log.map((d) => (
-            <div key={d.ticker} className="rounded-lg border border-[#33373d] bg-[#1d2025] px-4 py-3 text-sm">
-              <div className="flex flex-wrap items-baseline gap-x-3">
-                <span className="font-bold">{asset(d.series)}</span>
-                {d.side && d.price !== null && (
-                  <span className="text-[#a3a3a3]">
-                    {d.side === "yes" ? "Up" : "Down"} at {cents(d.price)}
+            <details key={d.ticker} className="group rounded-lg border border-[#33373d] bg-[#1d2025] text-sm">
+              <summary className="cursor-pointer list-none px-4 py-3 [&::-webkit-details-marker]:hidden">
+                <div className="flex flex-wrap items-baseline gap-x-3">
+                  <span className="font-bold">{asset(d.series)}</span>
+                  {d.side && d.price !== null && (
+                    <span className="text-[#a3a3a3]">
+                      {d.side === "yes" ? "Up" : "Down"} at {cents(d.price)}
+                    </span>
+                  )}
+                  <span className="ml-auto text-xs text-[#737373]">
+                    {clock(d.open_at)} ET <span className="inline-block group-open:rotate-90 transition-transform">›</span>
                   </span>
-                )}
-                <span className="ml-auto text-xs text-[#737373]">{clock(d.open_at)} ET</span>
-              </div>
-              {d.taken ? (
-                <div className="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-1 text-xs">
-                  {PLANS.map((p) => {
-                    const t = d.investing_trades.find((x) => x.plan === p.id);
-                    if (!t) return null;
-                    return (
-                      <p key={p.id} className="text-[#a3a3a3]">
-                        {p.name}:{" "}
-                        {t.profit === null ? (
-                          "still open"
-                        ) : (
-                          <>
-                            <span className={color(t.profit)}>{money(t.profit)}</span> ({EXIT_LABELS[t.exit_reason!]}
-                            {t.exit_reason !== "settled" && ` at ${cents(t.exit_price!)}`})
-                          </>
-                        )}
-                      </p>
-                    );
-                  })}
                 </div>
-              ) : (
-                <p className="mt-1 text-xs text-[#a3a3a3]">{d.reasons.join(" · ")}</p>
-              )}
-            </div>
+                {d.taken ? (
+                  <div className="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-1 text-xs">
+                    {PLANS.map((p) => {
+                      const t = d.investing_trades.find((x) => x.plan === p.id);
+                      if (!t) return null;
+                      return (
+                        <p key={p.id} className="text-[#a3a3a3]">
+                          {p.name}:{" "}
+                          {t.profit === null ? (
+                            "still open"
+                          ) : (
+                            <>
+                              <span className={color(t.profit)}>{money(t.profit)}</span> ({EXIT_LABELS[t.exit_reason!]}
+                              {t.exit_reason !== "settled" && ` at ${cents(t.exit_price!)}`})
+                            </>
+                          )}
+                        </p>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="mt-1 text-xs text-[#a3a3a3]">{d.reasons.join(" · ")}</p>
+                )}
+              </summary>
+              <div className="border-t border-[#33373d] px-4 py-3 text-xs leading-relaxed">
+                <h3 className="font-bold mb-2">{d.taken ? "Why it bought" : "Why it skipped"}</h3>
+                <ul className="space-y-2">
+                  {explainEntry(d).map((g) => (
+                    <li key={g.name} className="flex gap-2">
+                      <span className={GATE_STYLE[g.status].color} aria-label={g.status}>{GATE_STYLE[g.status].mark}</span>
+                      <span className="text-[#a3a3a3]">
+                        <span className="text-[#ededed]">{g.name}.</span> {g.math}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                {d.investing_trades.length > 0 && (
+                  <>
+                    <h3 className="font-bold mt-4 mb-2">How it ended</h3>
+                    <ul className="space-y-2">
+                      {d.investing_trades
+                        .toSorted((a, b) => (a.plan < b.plan ? -1 : 1))
+                        .map((t) => {
+                          const { why, math } = explainExit(t);
+                          return (
+                            <li key={t.plan} className="text-[#a3a3a3]">
+                              <span className="text-[#ededed]">
+                                {PLAN_NAMES[t.plan]}
+                                {t.plan in EXPERIMENT_RULES && " (experiment)"}.
+                              </span>{" "}
+                              {why}
+                              <br />
+                              <span className="text-[#737373]">{math}</span>
+                            </li>
+                          );
+                        })}
+                    </ul>
+                  </>
+                )}
+              </div>
+            </details>
           ))}
           {log.length === 0 && <p className="text-sm text-[#737373]">Nothing here yet.</p>}
           {log.length === 100 && <p className="text-xs text-[#737373]">Showing the latest 100.</p>}

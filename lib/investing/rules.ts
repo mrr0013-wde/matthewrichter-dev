@@ -11,12 +11,34 @@ export const WINDOW = 900; // every market lasts 15 minutes
 export const ENTRY_MINUTE = 5;
 export const MOMENTUM_MINUTES = 2;
 
-const ENTRY_LOW = 0.55;
-const ENTRY_HIGH = 0.75;
-const MAX_SPREAD = 0.02;
+export const ENTRY_LOW = 0.55;
+export const ENTRY_HIGH = 0.75;
+export const MAX_SPREAD = 0.02;
+export const CALM_LOW = 0.5;
+export const CALM_HIGH = 2;
+
+// Why the main bot skipped a market. Saved with every decision, and /investing
+// matches on this text, so changing one breaks the log for older markets.
+export const SKIP = {
+  cost: "Neither side costs 55-75¢",
+  gap: "Gap between buy and sell price is over 2¢",
+  size: "Not enough on offer to fill $1",
+  rising: "Price isn't rising",
+  trend: "Day trend doesn't agree",
+  calm: "Unusually flat or wild, or too little history",
+};
 
 export type Strike = { open: number; strike: number }; // the asset's price when a market opened
-export type Backdrop = { day: number; today: number; calm: boolean };
+export type Backdrop = {
+  day: number; // change since a day ago
+  today: number; // change since midnight ET
+  calm: boolean;
+  // The numbers behind those three, kept so /investing can show the math
+  price: number;
+  dayAgo: number | null;
+  midnight: number | null;
+  swing: number | null; // size of the last 16 moves against the usual size
+};
 
 // The bigger picture for one market, read from the opening prices of the markets
 // before it. `history` is oldest first and ends with the current market.
@@ -41,7 +63,11 @@ export function backdrop(history: Strike[]): Backdrop {
   return {
     day: dayAgo ? now.strike / dayAgo - 1 : 0,
     today: midnight ? now.strike / midnight - 1 : 0,
-    calm: ratio !== null && ratio >= 0.5 && ratio <= 2,
+    calm: ratio !== null && ratio >= CALM_LOW && ratio <= CALM_HIGH,
+    price: now.strike,
+    dayAgo,
+    midnight,
+    swing: ratio,
   };
 }
 
@@ -65,19 +91,19 @@ const rising = (now: Quote, before: Quote | null, side: "yes" | "no") =>
 export function checkEntry(
   now: Book,
   before: Quote | null, // the quote MOMENTUM_MINUTES ago
-  bg: Backdrop
+  bg: Pick<Backdrop, "day" | "today" | "calm">
 ): { side: "yes" | "no"; price: number; reasons: string[] } | { side: null; reasons: string[] } {
   const pick = sideCosting(now, ENTRY_LOW, ENTRY_HIGH);
-  if (!pick) return { side: null, reasons: ["Neither side costs 55-75¢"] };
+  if (!pick) return { side: null, reasons: [SKIP.cost] };
 
   const { side, price } = pick;
   const sign = side === "yes" ? 1 : -1;
   const reasons: string[] = [];
-  if (!tightGap(now)) reasons.push("Gap between buy and sell price is over 2¢");
-  if (!canFill(now, side, price)) reasons.push("Not enough on offer to fill $1");
-  if (!rising(now, before, side)) reasons.push("Price isn't rising");
-  if (bg.day * sign <= 0 || bg.today * sign <= 0) reasons.push("Day trend doesn't agree");
-  if (!bg.calm) reasons.push("Unusually flat or wild, or too little history");
+  if (!tightGap(now)) reasons.push(SKIP.gap);
+  if (!canFill(now, side, price)) reasons.push(SKIP.size);
+  if (!rising(now, before, side)) reasons.push(SKIP.rising);
+  if (bg.day * sign <= 0 || bg.today * sign <= 0) reasons.push(SKIP.trend);
+  if (!bg.calm) reasons.push(SKIP.calm);
   return { side, price, reasons };
 }
 
