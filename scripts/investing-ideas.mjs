@@ -25,6 +25,19 @@ const IDEAS = [
   { name: "Buy the other side of the bot's pick", added: "2026-12-28T01:00Z", pick: (f) => (f.bot ? (f.bot === "yes" ? "no" : "yes") : null) },
   // People tend to overpay for long shots, so near-certain sides may be slightly cheap. Ignores the bot's other rules.
   { name: "Heavy favorites at 90-99c", added: "2026-12-28T02:18Z", pick: (f) => (f.ask - f.bid > 0.0201 ? null : f.ask >= 0.9 && f.ask < 0.99 ? "yes" : 1 - f.bid >= 0.9 && 1 - f.bid < 0.99 ? "no" : null) },
+  // People may overpay for a move to keep going, leaving favorites that reverse the last 15 minutes slightly cheap.
+  // The asset's current price is dayAgo x (1 + day), because f.price is the contract price.
+  {
+    name: "Heavy favorites at 90-99c, against the last 15-minute move",
+    added: "2026-12-28T05:33Z",
+    pick: (f) => {
+      const last = f.previous.at(-1);
+      if (f.ask - f.bid > 0.0201 || !f.dayAgo || last?.open !== f.open - 900) return null;
+      const move = (f.dayAgo * (1 + f.day)) / last.strike - 1;
+      if (f.ask >= 0.9 && f.ask < 0.99) return move < -1e-9 ? "yes" : null;
+      return 1 - f.bid >= 0.9 && 1 - f.bid < 0.99 && move > 1e-9 ? "no" : null;
+    },
+  },
 ];
 
 const quote = ([bid, ask]) => ({ bid, ask });
