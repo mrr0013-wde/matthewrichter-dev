@@ -152,3 +152,10 @@ If no plan passes after 6 weeks, stop or rethink the entry signal.
 - **Paper looks better than live.** Real orders can miss or fill at worse prices.
 - **Trades overlap.** Coins move together, so ten crypto trades can act like one. The scoreboard's margin of error must group trades from the same 15 minutes.
 - **Hosting use.** The job runs about 29,000 times a month. Vercel's free plan includes 1 million calls, 4 hours of processor time and 360 GB-hours of memory. Going over pauses every site on the account, so check usage after the first week.
+
+## 13. Claude's $100 (separate experiment)
+
+- One fake $100 bankroll, given once on Dec 28, 2026. Claude trades it its own way on any Kalshi market and can change strategy daily. It shares no trades, results or journal with the 15-minute bot.
+- **Page:** `/investing/claude` shows the bankroll, profit by strategy, every bet with its reason, and daily notes.
+- **Script:** `scripts/investing-claude.mjs` places, sells and pays out bets. It fills from Kalshi's real order book, adds the fee, never spends more than the cash left, and limits each event to $20.
+- **Data:** `investing_claude_bets` and `investing_claude_notes`.

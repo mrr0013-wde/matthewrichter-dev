@@ -29,10 +29,12 @@ export default async function InvestingLayout({ children }: Readonly<{ children:
   return (
     <main className="min-h-screen">
       <nav className="border-b border-[#33373d] bg-[#14161a]">
-        <div className="max-w-5xl mx-auto px-6 py-4 flex items-center gap-6 text-sm">
+        <div className="max-w-5xl mx-auto px-6 py-4 flex items-center gap-4 sm:gap-6 text-sm">
           <a href="/investing" className="font-mono font-bold text-[#ededed]">
             investing<span className="text-blue-500">.</span>
           </a>
+          <a href="/investing" className="text-[#a3a3a3] hover:text-white transition-colors">15-min bot</a>
+          <a href="/investing/claude" className="text-[#a3a3a3] hover:text-white transition-colors">$100</a>
           <a href="/personal" className="ml-auto text-[#737373] hover:text-white transition-colors">
             ← personal
           </a>

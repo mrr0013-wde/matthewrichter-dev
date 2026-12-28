@@ -202,3 +202,45 @@ export function summarize(windows: { profit: number; trades: number }[]) {
   const margin = g > 1 ? (1.96 * Math.sqrt((ss * g) / (g - 1))) / n : Infinity;
   return { n, avg, margin };
 }
+
+// Claude's $100 (scripts/investing-claude.mjs). Fills whole contracts against the
+// real order book, best price first, with the total fee rounded up to the next cent.
+export const CLAUDE_START = 100;
+export type Level = { price: number; size: number };
+const wholeCents = (fee: number) => Math.ceil(fee * 100 - 1e-9) / 100;
+
+// Buys until `budget` runs out, or until the price plus fee reaches `chance`, our own
+// estimate of winning. Past that, a contract costs more than we think it's worth.
+export function fillBuy(asks: Level[], budget: number, chance: number) {
+  let contracts = 0;
+  let spent = 0;
+  let fees = 0;
+  for (const { price, size } of asks.toSorted((a, b) => a.price - b.price)) {
+    const fee = takerFee(price);
+    if (price + fee >= chance) break;
+    let left = Math.floor(size);
+    while (left > 0 && spent + price + wholeCents(fees + fee) <= budget + 1e-9) {
+      contracts++;
+      spent += price;
+      fees += fee;
+      left--;
+    }
+    if (left > 0) break; // out of money
+  }
+  return { contracts, fee: wholeCents(fees), cost: spent + wholeCents(fees) };
+}
+
+// What selling every contract would pay right now, or null if there aren't enough buyers.
+export function fillSell(bids: Level[], contracts: number): number | null {
+  let left = contracts;
+  let received = 0;
+  let fees = 0;
+  for (const { price, size } of bids.toSorted((a, b) => b.price - a.price)) {
+    const n = Math.min(left, Math.floor(size));
+    left -= n;
+    received += n * price;
+    fees += n * takerFee(price);
+    if (left === 0) return received - wholeCents(fees);
+  }
+  return null;
+}
