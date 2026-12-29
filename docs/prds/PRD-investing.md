@@ -20,6 +20,7 @@ Rules were picked on the first four weeks, then checked on the last two.
 - The average combination lost about 7% per trade.
 - The entry rule in section 5 lost about 6% per trade on the older weeks under every exit plan. On the newer weeks it was near break-even with plans A and C, and lost 4.6% with plan B.
 - Exits did not rescue any entry. Across all entries, holding to the end lost 5.4%, the 40% stop 7.2%, and plan B 9.2%.
+- Tighter stops do worse. On the momentum entry, against holding: a 50% stop lost 1.0% ±0.7 more per trade, 40% lost 1.2% ±0.8, 30% lost 1.9% ±0.9, 20% lost 2.6% ±1.0 and 10% lost 3.0% ±1.1 (tested Dec 29). About 42% of trades that fell 20% went on to win.
 - Waiting for a better price instead of paying the asking price did not help either. It saves the fee, but fills mostly come when the price is moving against us.
 - Closest miss: 85-95¢ commodity favorites at minute 3, about +2.7% ±2.4 over all six weeks. It fades by minute 5 and is negative by minute 8, so it is probably luck.
 
@@ -104,7 +105,7 @@ Section 9's go-live test applies to each experiment too. With more strategies ru
 ## 7. The page
 
 - **Access:** the existing Google sign-in, which already allows only Matt's account. Every page and data route checks it.
-- **Overview tab:** average profit per trade with its margin, trade count and a verdict for every strategy, then profit by day, when the last main bot trade finished, and the latest journal entry. An open page reloads its numbers every minute. The verdict is "Too early" until a strategy has 300 trades and its whole margin is above or below zero.
+- **Overview tab:** a box that links to Claude's $100 with its balance, then average profit per trade with its margin, trade count and a verdict for every strategy, then profit by day, when the last main bot trade finished, and the latest journal entry. An open page reloads its numbers every minute. The verdict is "Too early" until a strategy has 300 trades and its whole margin is above or below zero.
 - **Strategies tab:** the idea, past-price result, live totals, latest trades and a flow chart of the gates and sell checks for each strategy (`strategyFlow` in `lib/investing/explain.ts`, built from the bot's own numbers), plus suggested ideas the bot doesn't trade.
 - **Log tab:** every market at least one strategy bought, or every market none did, with the reason. Filter by strategy, type (crypto, metals, oil & gas, currencies, stocks, treasuries), then market. A table totals every finished trade that matches the filters, per strategy. Open a market to see each gate and the profit math (`lib/investing/explain.ts`).
 - **Journal tab:** what was tried and what happened, written by the six-hour review.

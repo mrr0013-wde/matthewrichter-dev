@@ -1,7 +1,7 @@
 import { Fragment } from "react";
 import { rest } from "@/lib/personal/db";
 import { isAuthed } from "@/lib/personal/auth";
-import { summarize } from "@/lib/investing/rules";
+import { CLAUDE_START, summarize } from "@/lib/investing/rules";
 import { explainEntry, explainExit, strategyFlow, type Facts, type Flow, type SavedTrade } from "@/lib/investing/explain";
 import { setPaused } from "./actions";
 import { AutoRefresh } from "./auto-refresh";
@@ -226,13 +226,18 @@ async function getFilteredWindows(filter: string) {
 }
 
 async function Overview({ allDays }: { allDays: boolean }) {
-  const [windows, [note], [last]] = await Promise.all([
+  const [windows, [note], [last], bets] = await Promise.all([
     getWindows(),
     rest<Note[]>("investing_notes?select=id,created_at,title,body&order=created_at.desc&limit=1"),
     rest<{ exited_at: string }[]>(
       `investing_trades?plan=in.(${PLANS.map((p) => p.id)})&exited_at=not.is.null&select=exited_at&order=exited_at.desc&limit=1`
     ),
+    rest<{ cost: number; payout: number | null }[]>("investing_claude_bets?select=cost,payout"),
   ]);
+
+  // Same sum as the bankroll on /investing/claude: open bets count at cost.
+  const openBets = bets.filter((b) => b.payout === null).length;
+  const claudeProfit = bets.reduce((sum, b) => sum + (b.payout === null ? 0 : b.payout - b.cost), 0);
 
   // Newest day first: profit per plan, with the experiments added together.
   const days = new Map<string, { start: number; trades: number; profit: Record<string, number> }>();
@@ -250,6 +255,24 @@ async function Overview({ allDays }: { allDays: boolean }) {
 
   return (
     <>
+      <a
+        href="/investing/claude"
+        className="flex items-center justify-between gap-4 mb-6 rounded-2xl border border-[#33373d] bg-[#1d2025] px-5 py-4 hover:border-blue-500 transition-colors"
+      >
+        <span>
+          <span className="block font-black">Claude&apos;s $100</span>
+          <span className="block mt-1 text-xs text-[#a3a3a3]">
+            A separate experiment. {bets.length ? `${openBets} open, ${bets.length - openBets} finished.` : "No bets yet."}
+          </span>
+        </span>
+        <span className="whitespace-nowrap">
+          <span className={`text-lg sm:text-2xl font-black tabular-nums ${claudeProfit ? color(claudeProfit) : ""}`}>
+            ${(CLAUDE_START + claudeProfit).toFixed(2)}
+          </span>{" "}
+          <span className="text-[#a3a3a3]">›</span>
+        </span>
+      </a>
+
       <section className={`${card} mb-6 overflow-x-auto`}>
         <table className="w-full text-sm">
           <thead>
