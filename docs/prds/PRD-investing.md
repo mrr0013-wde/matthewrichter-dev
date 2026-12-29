@@ -94,7 +94,7 @@ Rules: `EXPERIMENTS` in `lib/investing/rules.ts`.
 | Plan | Idea | Rule | Six weeks of past prices |
 |---|---|---|---|
 | **D. 10¢ bounce** | Matt's: catch the upside, don't try to win it all | Buy a side at 8-12¢, minutes 5 to 10. Sell at 25¢, else hold | -20.8% ±3.1 per trade |
-| **E. Momentum alone** | Matt's: momentum matters more than the day's change | Main bot's entry without the day trend. Hold | -2.5% ±1.4 |
+| **E. Momentum + hold** | Matt's: momentum matters more than the day's change | Main bot's entry without the day trend. Hold | -2.5% ±1.4 |
 | **F. Heavy favorites** | The flip side of D | Buy a side at 90-98¢ at minute 5. Hold | +0.3% ±0.8 |
 
 Also tested and not run live: 1,047 cheap-entry, momentum and "bet on the reversal" combinations (none profitable on the older four weeks), and trading Kalshi against Coinbase's price on 11 coins. Gaps of 10¢ or more made 8.4% ±7.1 on the older weeks, then lost 9.3% ±7.8 on the newer two.

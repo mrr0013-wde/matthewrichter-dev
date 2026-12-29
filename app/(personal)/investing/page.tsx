@@ -42,7 +42,7 @@ const EXPERIMENTS = [
   },
   {
     id: "E",
-    name: "Momentum alone",
+    name: "Momentum + hold",
     about: "The main bot's entry at minute 5 with a rising price at 55-75¢, but ignoring the day's trend. Hold to the end.",
     why: "Matt's hunch: the last few minutes matter more than the change since yesterday.",
     past: "Lost 2.5% per trade (±1.4). The day's trend added nothing, so the hunch looks right, but momentum alone didn't cover the fees.",
