@@ -34,13 +34,6 @@ const PLANS = [
 // Side experiments. Rules live in lib/investing/rules.ts (EXPERIMENTS).
 const EXPERIMENTS = [
   {
-    id: "D",
-    name: "10¢ bounce",
-    about: "Buy a long shot at 8-12¢ between minutes 5 and 10. Sell at 25¢, or ride it to the end.",
-    why: "Matt's idea: don't try to win it all, just catch the upside when a long shot wobbles back.",
-    past: "Lost 20.8% per trade (±3.1). The price got back to 25¢ about 1 time in 5, and it needs to happen about 2 times in 5.",
-  },
-  {
     id: "E",
     name: "Momentum + hold",
     about: "The main bot's entry at minute 5 with a rising price at 55-75¢, but ignoring the day's trend. Hold to the end.",
@@ -54,7 +47,34 @@ const EXPERIMENTS = [
     why: "The flip side of the 10¢ bounce: if long shots cost too much, favorites may be a little cheap.",
     past: "About break-even: +0.3% per trade (±0.8). One loss wipes out about 15 wins.",
   },
+  {
+    id: "G",
+    name: "Treasury favorites",
+    about: "Heavy favorites, but only in the four Treasury-rate markets. Started Dec 29.",
+    why: "Few people trade these markets, so overpriced long shots may not get corrected. Heavy favorites makes these same trades, so don't add the two totals together.",
+    past: "+3.1% per trade (±2.4) on 381 trades. It was the best of about 100 ideas checked that day, so it could easily be luck.",
+  },
 ] as const;
+
+// Experiments that stopped buying (RETIRED in rules.ts). Kept so their history stays readable.
+const RETIRED = [
+  {
+    id: "D" as const,
+    name: "10¢ bounce",
+    about: "Bought a long shot at 8-12¢ between minutes 5 and 10. Sold at 25¢, or rode it to the end. Stopped Dec 29.",
+    why: "Matt's idea: don't try to win it all, just catch the upside when a long shot wobbles back. It stopped because it lost about as much live as it did on past prices.",
+    past: "Lost 20.8% per trade (±3.1). The price got back to 25¢ about 1 time in 5, and it needs to happen about 2 times in 5.",
+    flow: {
+      start: "Any open 15-minute market, every minute from 5 to 10",
+      gates: [
+        { ask: "Does up or down cost 8¢ to just under 12¢? That's the side to buy.", no: "Next minute" },
+        { ask: "Is the gap between the buy and sell price 2¢ or less?", no: "Next minute" },
+        { ask: "Is enough on offer to fill the whole $1?", no: "Next minute" },
+      ],
+      checks: [{ ask: "Can it sell for 25¢ or more?", sell: "Sell" }],
+    },
+  },
+];
 
 // Ideas the bot does not trade. Scores are from six weeks of past prices, run Dec 27, 2026.
 const SUGGESTED = [
@@ -102,7 +122,7 @@ const SUGGESTED = [
   },
 ];
 
-const STRATEGIES = [...PLANS, ...EXPERIMENTS];
+const STRATEGIES = [...PLANS, ...EXPERIMENTS, ...RETIRED];
 const TABS = { overview: "Overview", strategies: "Strategies", log: "Log", journal: "Journal" };
 
 const EXIT_LABELS: Record<string, string> = {
@@ -242,6 +262,7 @@ async function Overview({ allDays }: { allDays: boolean }) {
   // Newest day first: profit per plan, with the experiments added together.
   const days = new Map<string, { start: number; trades: number; profit: Record<string, number> }>();
   for (const [plan, rows] of windows) {
+    if (plan === "G") continue; // the same trades as F, so they would count twice
     const column = PLANS.some((p) => p.id === plan) ? plan : "experiments";
     for (const [start, trades, , profit] of rows) {
       const row = days.get(day(start)) ?? { start, trades: 0, profit: {} };
@@ -283,7 +304,7 @@ async function Overview({ allDays }: { allDays: boolean }) {
               <th className="pb-2 pl-3 font-normal text-right">Verdict</th>
             </tr>
           </thead>
-          {([["Main bot", PLANS], ["Experiments", EXPERIMENTS]] as const).map(([title, list]) => (
+          {([["Main bot", PLANS], ["Experiments", EXPERIMENTS], ["Retired", RETIRED]] as const).map(([title, list]) => (
             <tbody key={title}>
               <tr className="border-t border-[#33373d]">
                 <th colSpan={4} className="pt-3 pb-1 text-left text-xs font-bold text-[#a3a3a3]">{title}</th>
@@ -423,6 +444,7 @@ function Strategy({
   flow,
   s,
   latest,
+  retired,
 }: {
   about: string;
   name: string;
@@ -431,6 +453,7 @@ function Strategy({
   flow: Flow;
   s?: Scored; // left out for ideas the bot doesn't trade
   latest?: LatestTrade[];
+  retired?: boolean;
 }) {
   return (
     <details className="group rounded-lg border border-[#33373d] bg-[#1d2025] text-sm">
@@ -450,7 +473,8 @@ function Strategy({
             {s ? (
               <>
                 <span className={color(s.total)}>{money(s.total)}</span> in total, {Math.round((s.wins / s.n) * 100)}% ended up,{" "}
-                {s.n.toLocaleString("en-US")} of the {GOAL_TRADES.toLocaleString("en-US")} trades needed before real money.
+                {s.n.toLocaleString("en-US")}
+                {retired ? " trades." : ` of the ${GOAL_TRADES.toLocaleString("en-US")} trades needed before real money.`}
               </>
             ) : (
               "No finished trades yet."
@@ -503,9 +527,10 @@ async function Strategies() {
     <Strategy
       key={p.id}
       {...p}
-      flow={i < PLANS.length ? { ...strategyFlow(p.id), start: "The main bot buys (gates above)", gates: [] } : strategyFlow(p.id)}
+      flow={"flow" in p ? p.flow : i < PLANS.length ? { ...strategyFlow(p.id), start: "The main bot buys (gates above)", gates: [] } : strategyFlow(p.id)}
       s={score(windows.get(p.id))}
       latest={latest[i]}
+      retired={"flow" in p}
     />
   ));
   return (
@@ -525,7 +550,8 @@ async function Strategies() {
       </section>
       {[
         { title: "When the main bot sells", about: "Every buy is played out with three different exits, so they compete on the same trades. Tap one for its flow chart.", list: live.slice(0, PLANS.length) },
-        { title: "Experiments", about: "Side bets next to the main bot, also $1 of fake money each. Tap one for its flow chart.", list: live.slice(PLANS.length) },
+        { title: "Experiments", about: "Side bets next to the main bot, also $1 of fake money each. Tap one for its flow chart.", list: live.slice(PLANS.length, -RETIRED.length) },
+        { title: "Retired", about: "Stopped buying. Their past trades stay here and in the log.", list: live.slice(-RETIRED.length) },
         { title: "Not traded", about: "Suggested ideas. None has shown a real edge yet.", list: SUGGESTED.map((p) => <Strategy key={p.name} {...p} />) },
       ].map((g) => (
         <section key={g.title}>
@@ -705,7 +731,7 @@ async function Log({ params }: { params: Params }) {
                     </li>
                   ))}
                 </ul>
-                {trades.some((t) => EXPERIMENTS.some((e) => e.id === t.plan)) && (
+                {trades.some((t) => !PLANS.some((p) => p.id === t.plan)) && (
                   <p className="mt-3 text-[#737373]">
                     Experiments use their own rules, listed under <a href="/investing?tab=strategies" className="text-blue-400 hover:text-white">Strategies</a>.
                   </p>

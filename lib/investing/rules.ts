@@ -123,26 +123,38 @@ export const EXIT_PLANS: Record<"A" | "B" | "C", ExitPlan> = {
 // Side experiments, paper traded next to the main bot. Each has its own entry and
 // exit, and skips the main bot's day trend and calm checks.
 export const EXPERIMENTS: Record<
-  "D" | "E" | "F",
-  { low: number; high: number; lastMinute: number; momentum?: boolean; exit: ExitPlan }
+  "E" | "F" | "G",
+  { low: number; high: number; momentum?: boolean; treasuriesOnly?: boolean; exit: ExitPlan }
 > = {
-  D: { low: 0.08, high: 0.12, lastMinute: 10, exit: { takeProfit: 0.25 } }, // buy near 10c, sell at 25c
-  E: { low: ENTRY_LOW, high: ENTRY_HIGH, lastMinute: ENTRY_MINUTE, momentum: true, exit: {} }, // momentum alone
-  F: { low: 0.9, high: 0.99, lastMinute: ENTRY_MINUTE, exit: {} }, // heavy favorites
+  E: { low: ENTRY_LOW, high: ENTRY_HIGH, momentum: true, exit: {} }, // momentum alone
+  F: { low: 0.9, high: 0.99, exit: {} }, // heavy favorites
+  G: { low: 0.9, high: 0.99, treasuriesOnly: true, exit: {} }, // F's Treasury-rate trades, scored on their own
 };
-export const LAST_EXPERIMENT_MINUTE = Math.max(...Object.values(EXPERIMENTS).map((e) => e.lastMinute));
 
-export type PlanId = keyof typeof EXIT_PLANS | keyof typeof EXPERIMENTS;
-export const exitPlan = (id: PlanId): ExitPlan =>
-  id in EXPERIMENTS ? EXPERIMENTS[id as keyof typeof EXPERIMENTS].exit : EXIT_PLANS[id as keyof typeof EXIT_PLANS];
+// Experiments that stopped buying. Trades still open need their exit, and the log explains the old ones.
+export const RETIRED: Record<"D", ExitPlan> = {
+  D: { takeProfit: 0.25 }, // 10c bounce, bought at 8-12c. Stopped Dec 29, 2026
+};
 
-// What the experiments would buy in one market at this minute. The bot asks every
-// minute from ENTRY_MINUTE on, and keeps only the first buy per experiment and market.
-export function experimentEntries(now: Book, before: Quote | null, minute: number) {
+export type LivePlanId = keyof typeof EXIT_PLANS | keyof typeof EXPERIMENTS;
+export type PlanId = LivePlanId | keyof typeof RETIRED;
+const ALL_EXITS: Record<PlanId, ExitPlan> = {
+  ...EXIT_PLANS,
+  E: EXPERIMENTS.E.exit,
+  F: EXPERIMENTS.F.exit,
+  G: EXPERIMENTS.G.exit,
+  ...RETIRED,
+};
+export const exitPlan = (id: PlanId): ExitPlan => ALL_EXITS[id];
+
+// What the experiments would buy in one market at ENTRY_MINUTE. `series` is Kalshi's
+// name for the market type, such as KX10YRRATE15M.
+export function experimentEntries(now: Book, before: Quote | null, series: string) {
   if (!tightGap(now)) return [];
   return (Object.keys(EXPERIMENTS) as (keyof typeof EXPERIMENTS)[]).flatMap((plan) => {
     const e = EXPERIMENTS[plan];
-    const pick = minute >= ENTRY_MINUTE && minute <= e.lastMinute ? sideCosting(now, e.low, e.high) : null;
+    if (e.treasuriesOnly && !series.endsWith("YRRATE15M")) return [];
+    const pick = sideCosting(now, e.low, e.high);
     if (!pick || !canFill(now, pick.side, pick.price) || (e.momentum && !rising(now, before, pick.side))) return [];
     return [{ plan, ...pick }];
   });

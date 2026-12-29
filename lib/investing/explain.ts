@@ -12,6 +12,7 @@ import {
   takerFee,
   type Backdrop,
   type Book,
+  type LivePlanId,
   type PlanId,
   type Quote,
 } from "./rules.ts";
@@ -31,10 +32,8 @@ export type Flow = {
   note?: string;
 };
 
-export function strategyFlow(id: PlanId): Flow & { checks: NonNullable<Flow["checks"]> } {
+export function strategyFlow(id: LivePlanId): Flow & { checks: NonNullable<Flow["checks"]> } {
   const e = id in EXPERIMENTS ? EXPERIMENTS[id as keyof typeof EXPERIMENTS] : null;
-  const last = e?.lastMinute ?? ENTRY_MINUTE;
-  const retries = last > ENTRY_MINUTE;
   const gates = [
     `Does up or down cost ${cents(e?.low ?? ENTRY_LOW)} to just under ${cents(e?.high ?? ENTRY_HIGH)}? That's the side to buy.`,
     `Is the gap between the buy and sell price ${cents(MAX_SPREAD)} or less?`,
@@ -57,13 +56,10 @@ export function strategyFlow(id: PlanId): Flow & { checks: NonNullable<Flow["che
   if (x.sellGreenLastMinute) checks.push({ ask: "One minute left, and up at all?", sell: "Sell" });
 
   return {
-    start: retries ? `Any open 15-minute market, every minute from ${ENTRY_MINUTE} to ${last}` : `Any open 15-minute market, ${ENTRY_MINUTE} minutes in`,
-    gates: gates.map((ask) => ({ ask, no: retries ? "Next minute" : "Skip" })),
+    start: `Any open ${e?.treasuriesOnly ? "Treasury-rate" : "15-minute"} market, ${ENTRY_MINUTE} minutes in`,
+    gates: gates.map((ask) => ({ ask, no: "Skip" })),
     checks,
-    note: [
-      retries && `It buys a market once at most. After minute ${last}, it skips the market.`,
-      checks.length > 0 && "It only looks once a minute, so a sale can land past its limit.",
-    ].filter(Boolean).join(" "),
+    note: checks.length > 0 ? "It only looks once a minute, so a sale can land past its limit." : undefined,
   };
 }
 

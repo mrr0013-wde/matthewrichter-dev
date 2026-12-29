@@ -88,15 +88,19 @@ Paper trades buy at the asking price and sell at the bid, never at the midpoint.
 
 ### Side experiments
 
-Three more $1 paper strategies run next to the main bot (added 2026-12-27). Each has one entry and one exit.
+Three more $1 paper strategies run next to the main bot. Each has one entry and one exit.
 They skip the day trend and volatility checks, and keep the 2¢ gap and $1 fill checks.
 Rules: `EXPERIMENTS` in `lib/investing/rules.ts`.
 
 | Plan | Idea | Rule | Six weeks of past prices |
 |---|---|---|---|
-| **D. 10¢ bounce** | Matt's: catch the upside, don't try to win it all | Buy a side at 8-12¢, minutes 5 to 10. Sell at 25¢, else hold | -20.8% ±3.1 per trade |
-| **E. Momentum + hold** | Matt's: momentum matters more than the day's change | Main bot's entry without the day trend. Hold | -2.5% ±1.4 |
+| **E. Momentum + hold** | Matt's: momentum matters more than the day's change | Main bot's entry without the day trend. Hold | -2.5% ±1.4 per trade |
 | **F. Heavy favorites** | The flip side of D | Buy a side at 90-98¢ at minute 5. Hold | +0.3% ±0.8 |
+| **G. Treasury favorites** (since 2026-12-29) | Few people trade these, so long shots may stay overpriced | F, only in the four Treasury-rate markets | +3.1% ±2.4 on 381 trades, the best of about 100 slices |
+
+G's trades are also F's trades. Never add the two together.
+
+**D. 10¢ bounce** (Matt's) is retired. It bought a side at 8-12¢ in minutes 5 to 10, sold at 25¢ and otherwise held. It lost 20.8% ±3.1 per trade on past prices and 18.8% ±13.5 on its first 1,063 live trades, so Matt stopped it on 2026-12-29. `RETIRED` in `rules.ts` keeps its exit for the log.
 
 Also tested and not run live: 1,047 cheap-entry, momentum and "bet on the reversal" combinations (none profitable on the older four weeks), and trading Kalshi against Coinbase's price on 11 coins. Gaps of 10¢ or more made 8.4% ±7.1 on the older weeks, then lost 9.3% ±7.8 on the newer two.
 

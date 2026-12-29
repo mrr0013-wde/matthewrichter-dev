@@ -2,7 +2,6 @@ import { rest } from "@/lib/personal/db";
 import {
   ENTRY_MINUTE,
   EXIT_PLANS,
-  LAST_EXPERIMENT_MINUTE,
   MOMENTUM_MINUTES,
   WINDOW,
   backdrop,
@@ -221,16 +220,15 @@ async function lookForTrades(open: number, state: State) {
     });
   }
   await patch("investing_state?id=eq.1", { strikes });
-  await tryExperiments(open, ENTRY_MINUTE, markets.filter((m) => isNew.has(m.ticker)), before);
+  await tryExperiments(open, markets.filter((m) => isNew.has(m.ticker)), before);
   return { decisions: isNew.size, taken: taken.length };
 }
 
 // Buys for the side experiments. A trade needs its market's decision row, so only
-// pass markets that have one. Each experiment buys a market once: later tries for
-// the same market and plan are ignored by the database.
-async function tryExperiments(open: number, minute: number, markets: KalshiMarket[], before: Map<string, Quote | null>) {
+// pass markets that have one.
+async function tryExperiments(open: number, markets: KalshiMarket[], before: Map<string, Quote | null>) {
   const buys = markets.flatMap((m) =>
-    experimentEntries(book(m), before.get(m.ticker) ?? null, minute).map((e) => ({
+    experimentEntries(book(m), before.get(m.ticker) ?? null, m.ticker.split("-")[0]).map((e) => ({
       ticker: m.ticker,
       plan: e.plan,
       side: e.side,
@@ -255,11 +253,6 @@ export async function runBot(now = Date.now() / 1000) {
   const closed = await checkOpenTrades(now);
   let looked = { decisions: 0, taken: 0 };
   const minute = Math.floor((now - open) / 60);
-  if (!paused && minute > ENTRY_MINUTE && minute <= LAST_EXPERIMENT_MINUTE) {
-    const decided = await rest<{ ticker: string }[]>(`investing_decisions?open_at=eq.${iso(open)}&select=ticker`);
-    const known = new Set(decided.map((d) => d.ticker));
-    await tryExperiments(open, minute, (await currentMarkets(open)).filter((m) => known.has(m.ticker)), new Map());
-  }
   if (!paused && minute === ENTRY_MINUTE) {
     const [state] = await rest<State[]>("investing_state?id=eq.1&select=paused,strikes");
     looked = await lookForTrades(open, state);
