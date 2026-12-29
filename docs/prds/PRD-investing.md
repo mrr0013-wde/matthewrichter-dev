@@ -100,6 +100,8 @@ Rules: `EXPERIMENTS` in `lib/investing/rules.ts`.
 
 Also tested and not run live: 1,047 cheap-entry, momentum and "bet on the reversal" combinations (none profitable on the older four weeks), and trading Kalshi against Coinbase's price on 11 coins. Gaps of 10¢ or more made 8.4% ±7.1 on the older weeks, then lost 9.3% ±7.8 on the newer two.
 
+End-of-day commodity and stock markets are tested on past prices only, with `scripts/investing-daily.mjs`. The six-hour review may add new fake-money ideas there and in `scripts/investing-ideas.mjs` without asking. It still can't change the live bot, commit or deploy.
+
 Section 9's go-live test applies to each experiment too. With more strategies running, a lucky winner is more likely.
 
 ## 7. The page

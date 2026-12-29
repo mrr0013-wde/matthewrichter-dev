@@ -38,6 +38,11 @@ const IDEAS = [
       return 1 - f.bid >= 0.9 && 1 - f.bid < 0.99 && move > 1e-9 ? "no" : null;
     },
   },
+  // After a wild few hours people may expect more wild moves than they get, leaving favorites slightly cheap.
+  // f.swing is the size of the last 16 moves against the usual size. 2 is where the live bot calls a market too wild.
+  { name: "Heavy favorites at 90-99c, after an unusually wild 4 hours", added: "2026-12-28T23:34Z", pick: (f) => (f.swing === null || f.swing < 2 || f.ask - f.bid > 0.0201 ? null : f.ask >= 0.9 && f.ask < 0.99 ? "yes" : 1 - f.bid >= 0.9 && 1 - f.bid < 0.99 ? "no" : null) },
+  // Few people trade the Treasury-rate markets, so overpriced long shots may not get corrected there, leaving favorites slightly cheap.
+  { name: "Heavy favorites at 90-99c, Treasury rates only", added: "2026-12-29T17:34Z", pick: (f) => (!f.series.includes("RATE15M") || f.ask - f.bid > 0.0201 ? null : f.ask >= 0.9 && f.ask < 0.99 ? "yes" : 1 - f.bid >= 0.9 && 1 - f.bid < 0.99 ? "no" : null) },
 ];
 
 const quote = ([bid, ask]) => ({ bid, ask });
